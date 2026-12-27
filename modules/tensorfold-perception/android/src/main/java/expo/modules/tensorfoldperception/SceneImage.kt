@@ -25,7 +25,7 @@ object SceneImage {
     val characteristics = manager.getCameraCharacteristics(cameraId)
     val sensorOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION)
       ?: throw IllegalStateException("Camera $cameraId does not report its sensor orientation.")
-    val displayRotation = activity.windowManager.defaultDisplay.rotation
+    val displayRotation = activity.window.decorView.display?.rotation
     val deviceRotation = when (displayRotation) {
       Surface.ROTATION_90 -> 90
       Surface.ROTATION_180 -> 180

@@ -12,6 +12,7 @@ import expo.modules.kotlin.records.Record
 import kotlin.math.roundToInt
 
 class HapticRequest : Record {
+  @Field var cue: String? = null
   @Field var direction: String = "unknown"
   @Field var severity: String = "info"
   @Field var distanceMeters: Double? = null
@@ -128,7 +129,7 @@ class TensorFoldHapticsModule : Module() {
     }
 
     val amplitudeSupported = device.hasAmplitudeControl()
-    val pulses = pulsesWithUrgency(direction, severity)
+    val pulses = cuePulses(request.cue, direction, severity)
     val close = request.distanceMeters?.let { it.isFinite() && it >= 0.0 && it <= 1.5 } == true
     val amplitude = if (close) {
       (severity.baseAmplitude + 0.08f).coerceAtMost(1.0f)
@@ -194,6 +195,22 @@ class TensorFoldHapticsModule : Module() {
     "status" to "unavailable",
     "reason" to reason
   )
+
+  private fun cuePulses(cue: String?, direction: HapticDirection, severity: HapticSeverity): List<HapticPulse> {
+    val long = HapticPulse(300, 140)
+    val short = HapticPulse(70, 110)
+    val prefix = when (cue) {
+      "sensor" -> return listOf(long, long)
+      "elevated" -> listOf(short, short, long)
+      "step-up" -> listOf(short, long)
+      "step-down" -> listOf(long, short)
+      "drop-off" -> listOf(long, long, long)
+      else -> emptyList()
+    }
+    val rhythm = pulsesWithUrgency(direction, severity)
+    if (prefix.isEmpty()) return rhythm
+    return prefix.dropLast(1) + prefix.last().copy(gapAfterMs = 300) + rhythm
+  }
 
   private fun pulsesWithUrgency(direction: HapticDirection, severity: HapticSeverity): List<HapticPulse> {
     if (severity == HapticSeverity.INFO) return direction.pulses

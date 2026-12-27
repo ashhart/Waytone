@@ -62,6 +62,7 @@ class TensorFoldVoiceModule : Module() {
           put("available", onDeviceRecognition && offlineSpeech && !destroyed)
           put("onDeviceRecognition", onDeviceRecognition)
           put("offlineSpeech", offlineSpeech)
+          put("initializing", speech.initializing())
           put("route", routes.route())
           if (reason != null) put("reason", reason)
         }

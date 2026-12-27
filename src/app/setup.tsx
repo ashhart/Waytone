@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Platform, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
-import { router } from 'expo-router'
+import { router, useIsFocused } from 'expo-router'
 import { useAppSettings } from '../lib/SettingsContext'
 import { useGuidance } from '../lib/guidance/useGuidance'
 import { Body, Button, Heading, Screen, useColors } from '../components/ui'
@@ -25,6 +25,7 @@ function Feature({ icon, title, detail }: { icon: SymbolName; title: string; det
 export default function Setup() {
   const { settings, update } = useAppSettings()
   const guide = useGuidance()
+  const focused = useIsFocused()
   const [speechUnavailable, setSpeechUnavailable] = useState(false)
   const { height, fontScale } = useWindowDimensions()
   const compact = height / fontScale < 740
@@ -34,12 +35,12 @@ export default function Setup() {
     : 'Tap Ask by voice to speak.'
 
   useEffect(() => {
-    if (Platform.OS === 'web') return
-    void Voice.speak(`Welcome to Waytone. Point your camera and ask what’s nearby. Keep using your usual mobility aid. ${listening} Pause stops the camera and microphone. Choose Start Waytone when you’re ready.`, {
+    if (!focused || Platform.OS === 'web') return
+    void Voice.speak(`Welcome to Waytone. Keep using your usual mobility aid. Choose Guided practice to learn the controls before turning on the camera. Choose Start Waytone to begin. Tap the main area to ask or interrupt. ${listening} Pause stops the camera and microphone.`, {
       rate: settings.speechRate, priority: 'answer', interrupt: true, speakerFallback: settings.speakerFallback,
     }).catch(() => setSpeechUnavailable(true))
     return () => { void Voice.stopSpeaking().catch(() => {}) }
-  }, [listening, settings.speechRate, settings.speakerFallback])
+  }, [focused, listening, settings.speechRate, settings.speakerFallback])
 
   async function finish() {
     await update({ onboardingComplete: true })
@@ -50,10 +51,13 @@ export default function Setup() {
   }
 
   return (
-    <Screen footer={<Button label="Start Waytone" hint="Opens camera and voice guidance" onPress={() => void finish()} />}>
+    <Screen footer={<>
+      <Button compact secondary icon="practice" label="Guided practice" hint="Try the controls with the camera and microphone off" onPress={() => router.push('/practice')} />
+      <Button label="Start Waytone" hint="Opens camera and voice guidance" onPress={() => void finish()} />
+    </>}>
       <View style={[styles.welcome, { gap: compact ? 18 : 34 }]}>
         <View style={{ alignItems: 'center', justifyContent: 'center', flexDirection: shortScreen ? 'row' : 'column', gap: 14 }}>
-          {fontScale < 1.6 && <WaytoneSignal mode="welcome" size={shortScreen ? 56 : compact ? 112 : Math.min(218, height * 0.225)} />}
+          {fontScale < 1.6 && <WaytoneSignal mode="welcome" size={shortScreen ? 56 : compact ? 96 : Math.min(184, height * 0.18)} />}
           <Heading center>{shortScreen ? 'Waytone' : 'Welcome to Waytone'}</Heading>
         </View>
         <View style={{ gap: compact ? 18 : 24 }}>

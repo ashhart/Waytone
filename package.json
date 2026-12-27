@@ -10,7 +10,7 @@
     "android": "expo run:android --device",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "lint": "expo lint",
+    "lint": "eslint . --max-warnings=0",
     "test": "bun test tests/*.test.ts",
     "verify": "bun run typecheck && bun run lint && bun run test"
   },

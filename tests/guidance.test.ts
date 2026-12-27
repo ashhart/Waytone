@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { WarningGate } from '../src/lib/guidance/alerts'
+import { CameraMonitor, SpeechPriority, WarningGate, cameraMessages } from '../src/lib/guidance/alerts'
 import { parseIntent } from '../src/lib/guidance/intents'
 import { answerAhead, answerDistance, answerQuestion, answerSeats, objectPhrase, validatedGeneratedAnswer } from '../src/lib/guidance/scene'
 import { mergeVisionEvidence, visionPrompt } from '../src/lib/guidance/vision'
@@ -239,5 +239,96 @@ describe('warning repetition', () => {
     expect(gate.accept(warning, now + 100)).toBe(false)
     expect(gate.accept({ ...warning, distanceMeters: 1 }, now + 100)).toBe(true)
     expect(gate.accept({ ...warning, observedAt: now - 10_000 }, now + 200)).toBe(false)
+  })
+
+  test('ignores changing frame IDs but lets urgent warnings through immediately', () => {
+    const gate = new WarningGate()
+    const now = Date.now()
+    const first = { ...warning, observedAt: now, direction: 'left' as const }
+    expect(gate.accept(first, now)).toBe(true)
+    expect(gate.accept({ ...first, id: 'frame-2' }, now + 50)).toBe(false)
+    expect(gate.accept({ ...first, id: 'frame-3', severity: 'urgent' }, now + 100)).toBe(true)
+    expect(gate.accept({ ...first, kind: 'elevated' }, now + 150)).toBe(true)
+    expect(gate.accept({ ...first, direction: 'right', observedAt: NaN }, now)).toBe(false)
+  })
+})
+
+describe('speech and camera cues', () => {
+  test('the interrupted answer cannot finish or replace an urgent alert', () => {
+    const speech = new SpeechPriority()
+    const answer = speech.begin('answer', 'Text on a sign')!
+    const alert = speech.begin('urgent', 'Obstacle ahead')!
+    expect(speech.owns(answer)).toBe(false)
+    expect(speech.begin('alignment', 'Raise the camera')).toBeUndefined()
+    expect(speech.begin('answer', 'Late answer')).toBeUndefined()
+    expect(speech.begin('caution', 'Distant obstacle')).toBeUndefined()
+    speech.finish(answer)
+    expect(speech.owns(alert)).toBe(true)
+    expect(speech.warningActive).toBe(true)
+    speech.begin('tracking', 'Tracking lost')
+    speech.begin('tracking', 'Tracking restored')
+    expect(speech.finish(alert)).toBe('Tracking restored')
+    expect(speech.warningActive).toBe(false)
+  })
+
+  test('stopping cancels outstanding audio callbacks and pending sensor cues', () => {
+    const speech = new SpeechPriority()
+    const id = speech.begin('urgent', 'Warning')!
+    speech.begin('tracking', 'Tracking lost')
+    speech.clear()
+    expect(speech.finish(id)).toBeUndefined()
+    const later = speech.begin('answer', 'Another answer')!
+    expect(later).not.toBe(id)
+    expect(speech.finish(later)).toBeUndefined()
+  })
+
+  test('sustained tilt, recovery, and device movement have distinct behaviour', () => {
+    const camera = new CameraMonitor()
+    expect(camera.align(-42, 0)).toBeUndefined()
+    expect(camera.align(-43, 250)).toBeUndefined()
+    expect(camera.align(-43, 1000)).toBe(cameraMessages.low)
+    expect(camera.align(-32, 4000)).toBeUndefined()
+    expect(camera.align(-10, 4500)).toBeUndefined()
+    expect(camera.align(-9, 5500)).toBe(cameraMessages.level)
+    expect(camera.align(45, 6500)).toBeUndefined()
+    expect(camera.align(45, 7500)).toBe(cameraMessages.high)
+    expect(camera.align(undefined, 8000)).toBeUndefined()
+    expect(camera.align(NaN, 9000)).toBeUndefined()
+  })
+
+  test('a frozen frame cannot restore tracking even if the device keeps sending it', () => {
+    const camera = new CameraMonitor()
+    const frame = { ...snapshot, observedAt: 1000 }
+    expect(camera.lose('tracking')).toBe(cameraMessages.tracking)
+    expect(camera.observe(frame, true, 1000)).toBeUndefined()
+    expect(camera.observe(frame, true, 1800)).toBeUndefined()
+    expect(camera.issue).toBe('tracking')
+    expect(camera.observe({ ...frame, observedAt: 1900 }, true, 1900)).toBe(cameraMessages.depthRecovered)
+    expect(camera.observe(frame, true, 2100)).toBe(cameraMessages.depth)
+  })
+
+  test('a burst of buffered frames cannot announce recovery immediately', () => {
+    const camera = new CameraMonitor()
+    camera.lose('tracking')
+    expect(camera.observe({ ...snapshot, observedAt: 1100 }, false, 2000)).toBeUndefined()
+    expect(camera.observe({ ...snapshot, observedAt: 2000 }, false, 2010)).toBeUndefined()
+    expect(camera.observe({ ...snapshot, observedAt: 2800 }, false, 2810)).toBe(cameraMessages.recovered)
+  })
+
+  test('announces loss once and requires sustained fresh tracking before recovery', () => {
+    const camera = new CameraMonitor()
+    const frame = { ...snapshot, observedAt: 1000 }
+    expect(camera.observe(frame, true, 1000)).toBeUndefined()
+    expect(camera.observe(frame, true, 3000)).toBe(cameraMessages.tracking)
+    expect(camera.observe(frame, true, 3250)).toBeUndefined()
+    expect(camera.observe({ ...frame, observedAt: 3500 }, true, 3500)).toBeUndefined()
+    expect(camera.observe({ ...frame, observedAt: 3550, trackingReady: false }, true, 3550)).toBeUndefined()
+    expect(camera.observe({ ...frame, observedAt: 3600 }, true, 3600)).toBeUndefined()
+    expect(camera.observe({ ...frame, observedAt: 4400 }, true, 4400)).toBe(cameraMessages.depthRecovered)
+    expect(camera.issue).toBeUndefined()
+    const flat = { ...frame, observedAt: 4600, depthState: 'unavailable' as const }
+    expect(camera.observe(flat, false, 4600)).toBeUndefined()
+    expect(camera.observe(flat, true, 4600)).toBe(cameraMessages.depth)
+    expect(camera.observe(flat, true, 4800)).toBeUndefined()
   })
 })

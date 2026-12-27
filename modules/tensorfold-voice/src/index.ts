@@ -1,4 +1,5 @@
 import { NativeModule, requireOptionalNativeModule } from 'expo';
+import { Platform } from 'react-native';
 import type { EventSubscription } from 'expo-modules-core';
 
 export type VoicePriority = 'ambient' | 'answer' | 'urgent';
@@ -71,6 +72,7 @@ export interface VoiceCapabilities {
   available: boolean;
   onDeviceRecognition: boolean;
   offlineSpeech: boolean;
+  initializing?: boolean;
   route: AudioRoute;
   reason?: string | null;
 }
@@ -147,8 +149,23 @@ class UnavailableVoiceNativeModule extends NativeModule<VoiceEvents> {
 const Voice: TensorFoldVoiceNativeModule =
   requireOptionalNativeModule<TensorFoldVoiceNativeModule>('TensorFoldVoice') ?? new UnavailableVoiceNativeModule();
 
+let startup: Promise<VoiceCapabilities> | undefined;
+let speechGeneration = 0;
+
+// Android creates its TTS engine asynchronously. Never play a delayed welcome after a stop.
+async function waitForVoice(): Promise<VoiceCapabilities> {
+  let voice = await Voice.getCapabilities();
+  for (let attempt = 0; voice.initializing && attempt < 20; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    voice = await Voice.getCapabilities();
+  }
+  return voice;
+}
+
 export function getCapabilities(): Promise<VoiceCapabilities> {
-  return Voice.getCapabilities();
+  if (Platform.OS !== 'android') return Voice.getCapabilities();
+  startup ??= waitForVoice().finally(() => { startup = undefined; });
+  return startup;
 }
 
 export function startListening(options: ListeningOptions = {}): Promise<{ sessionId: string; locale: string }> {
@@ -159,15 +176,19 @@ export function stopListening(): Promise<void> {
   return Voice.stopListening();
 }
 
-export function speak(text: string, options: SpeakOptions = {}): Promise<{
+export async function speak(text: string, options: SpeakOptions = {}): Promise<{
   utteranceId: string;
   voiceIdentifier: string;
   locale: string;
 }> {
+  const generation = options.interrupt ? ++speechGeneration : speechGeneration;
+  if (startup) await startup;
+  if (generation !== speechGeneration) throw new Error('Speech cancelled.');
   return Voice.speak(text, options);
 }
 
 export function stopSpeaking(): Promise<void> {
+  speechGeneration++;
   return Voice.stopSpeaking();
 }
 

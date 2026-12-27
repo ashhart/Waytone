@@ -21,7 +21,7 @@ export interface SeatCandidate extends SceneObject {
 
 export interface SceneWarning {
   id: string
-  kind: 'obstacle' | 'step-up' | 'step-down' | 'drop-off' | 'sensor'
+  kind: 'obstacle' | 'elevated' | 'step-up' | 'step-down' | 'drop-off' | 'sensor'
   severity: 'info' | 'caution' | 'urgent'
   message: string
   observedAt: number
@@ -36,6 +36,7 @@ export interface SceneSnapshot {
   depthState: DepthState
   validDepthFraction: number
   centerDepthMeters?: number
+  pitchDegrees?: number
   cameraOrientation: 'calibrated-forward' | 'camera-forward' | 'unknown'
   objects: SceneObject[]
   freeSeats: SeatCandidate[]
@@ -79,6 +80,12 @@ export interface GuidanceSettings {
   urgentHaptics: boolean
   speakerFallback: boolean
   continuousListening: boolean
+  highContrast: boolean
+  largeControls: boolean
+  cameraGuidance: boolean
+  magnifier: boolean
+  magnification: 1 | 2 | 4
+  outlines: boolean
 }
 
 export interface GuidanceController {
@@ -92,6 +99,10 @@ export interface GuidanceController {
   snapshot?: SceneSnapshot
   depthSupported?: boolean
   liveDepth: boolean
+  trackingIssue?: string
+  cameraLive: boolean
+  alignmentHint?: string
+  alertMessage?: string
   engine?: EngineCapabilities
   engineStatus: EngineStatus
   vision?: EngineCapabilities

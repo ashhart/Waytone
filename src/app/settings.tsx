@@ -72,8 +72,9 @@ type RowProps = {
 
 function Row({ icon, tint, label, value, onPress, expanded, checked, first, children }: RowProps) {
   const colors = useColors()
+  const { settings: { largeControls, highContrast } } = useAppSettings()
   const { width, fontScale } = useWindowDimensions()
-  const stacked = width / fontScale < 360
+  const stacked = largeControls || width / fontScale < 360
   const toggle = checked !== undefined
   return (
     <View>
@@ -82,13 +83,13 @@ function Row({ icon, tint, label, value, onPress, expanded, checked, first, chil
         accessibilityRole={toggle ? 'switch' : 'button'} accessibilityLabel={label}
         accessibilityValue={value ? { text: value } : undefined}
         aria-expanded={expanded} aria-checked={checked} onPress={onPress}
-        style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.subtle }]}>
-        {fontScale < 1.8 && <View style={[styles.rowIcon, { backgroundColor: tint }]}>
-          <Symbol name={icon} size={19} color="#ffffff" />
+        style={({ pressed }) => [styles.row, largeControls && { minHeight: 76 }, pressed && { backgroundColor: colors.subtle }]}>
+        {fontScale < 1.8 && <View style={[styles.rowIcon, largeControls && { width: 38, height: 38 }, { backgroundColor: highContrast ? colors.accent : tint }]}>
+          <Symbol name={icon} size={largeControls ? 25 : 19} color={highContrast ? '#000000' : '#ffffff'} />
         </View>}
         <View style={[styles.rowText, !stacked && styles.inline]}>
-          <Text style={{ color: colors.text, fontSize: 17, letterSpacing: -0.22, flexShrink: 1 }}>{label}</Text>
-          {value && <Text style={{ color: colors.muted, fontSize: 16, flexShrink: 1 }}>{value}</Text>}
+          <Text style={{ color: colors.text, fontSize: largeControls ? 21 : 17, letterSpacing: -0.22, flexShrink: 1 }}>{label}</Text>
+          {value && <Text style={{ color: colors.muted, fontSize: largeControls ? 20 : 16, flexShrink: 1 }}>{value}</Text>}
         </View>
         {toggle && Platform.OS === 'web' && (
           <View style={[styles.webSwitch, { backgroundColor: checked ? '#168657' : '#818799' }]}>
@@ -110,10 +111,11 @@ function Row({ icon, tint, label, value, onPress, expanded, checked, first, chil
 
 function Option({ label, selected, onPress }: { label: string; selected: boolean; onPress(): void }) {
   const colors = useColors()
+  const { settings: { largeControls } } = useAppSettings()
   return (
     <Pressable accessibilityRole="radio" accessibilityLabel={label} aria-checked={selected}
-      onPress={onPress} style={({ pressed }) => [styles.option, pressed && { backgroundColor: colors.subtle }]}>
-      <Text style={{ fontSize: 17, color: selected ? colors.accent : colors.text, flexShrink: 1 }}>{label}</Text>
+      onPress={onPress} style={({ pressed }) => [styles.option, largeControls && { minHeight: 66 }, pressed && { backgroundColor: colors.subtle }]}>
+      <Text style={{ fontSize: largeControls ? 21 : 17, color: selected ? colors.accent : colors.text, flexShrink: 1 }}>{label}</Text>
       {selected && <Symbol name="check" size={20} color={colors.accent} />}
     </Pressable>
   )
@@ -185,8 +187,26 @@ export default function Settings() {
     <Screen grouped header={<>
       <NavigationButton icon="back" label="Back to Waytone" onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
       <Heading small center>Settings</Heading>
-      <View style={{ width: 46 }} />
+      <View style={{ width: settings.largeControls ? 62 : 46 }} />
     </>}>
+      <Section title="Accessibility">
+        <Row first label="Guided practice" icon="practice" tint="#1768d8"
+          onPress={() => router.push('/practice')} />
+        <Row label="High contrast" icon="contrast" tint="#364264" checked={settings.highContrast}
+          onPress={() => void update({ highContrast: !settings.highContrast })} />
+        <Row label="Large controls" icon="size" tint="#7551cf" checked={settings.largeControls}
+          onPress={() => void update({ largeControls: !settings.largeControls })} />
+        <Row label="Spoken camera alignment" icon="camera" tint="#107b92" checked={settings.cameraGuidance}
+          onPress={() => void update({ cameraGuidance: !settings.cameraGuidance })} />
+      </Section>
+
+      {Platform.OS !== 'web' && <Section title="Magnifier" note="Zoom changes the live preview. Edge highlighting traces contrast and can miss objects.">
+        <Row first label="Show live camera" icon="magnify" tint="#1768d8" checked={settings.magnifier}
+          onPress={() => void update({ magnifier: !settings.magnifier })} />
+        <Row label="Highlight edges" icon="edges" tint="#107b92" checked={settings.outlines}
+          onPress={() => void update({ outlines: !settings.outlines })} />
+      </Section>}
+
       <Section title="Voice and audio" note={audioNote}>
         <Row first label="Audio output" icon="audio" tint="#1768d8"
           value={settings.speakerFallback ? 'Automatic' : 'Headphones only'} {...disclosure('audio')}>

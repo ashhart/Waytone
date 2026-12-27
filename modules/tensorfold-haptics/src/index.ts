@@ -5,6 +5,7 @@ export type HapticDirection = 'ahead' | 'ahead-left' | 'ahead-right' | 'left' | 
 export type HapticSeverity = 'info' | 'caution' | 'urgent'
 
 export interface HapticRequest {
+  cue?: 'obstacle' | 'elevated' | 'step-up' | 'step-down' | 'drop-off' | 'sensor'
   direction: HapticDirection
   severity: HapticSeverity
   /**

@@ -16,9 +16,13 @@ A fast gap means the next vibration follows the short 80 ms tap after 110 ms of 
 | `left` | Two taps with a slow gap. |
 | `right` | Three taps with slow gaps. |
 | `behind` | Two long vibrations with a short gap. |
-| `unknown` | Four short taps in two pairs with a wider gap between the pairs. This reports degraded or unavailable sensor health, not a physical direction. |
+| `unknown` | Four short taps in two pairs with a wider gap between the pairs. No direction is available. |
 
-On iOS, `behind` uses two continuous Core Haptics events. The other signatures use transient taps. Android represents the same signatures as long and short vibration intervals.
+When guidance loses tracking or depth, the `sensor` cue plays two long vibrations on its own. Listen to the spoken status for the cause. Guided practice includes examples of this rhythm and the obstacle cues.
+
+For an obstacle high in view, `elevated` adds two short taps and a long vibration before the direction. The module also accepts `step-up` (short, long), `step-down` (long, short) and `drop-off` (three long vibrations) when a detector supplies those cues. Pattern support alone does not establish detection on a device.
+
+On iOS, long vibrations use continuous Core Haptics events and short taps use transient events. Android represents the same signatures as long and short vibration intervals.
 
 The urgency suffix comes after a 240 ms pause, separate from the direction signature:
 

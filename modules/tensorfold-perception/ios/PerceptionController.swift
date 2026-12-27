@@ -6,6 +6,11 @@ final class PerceptionController: NSObject, ARSessionDelegate {
   private let session = ARSession()
   private let processingQueue = DispatchQueue(label: "tensorfold.perception.processing", qos: .userInitiated)
   private let visionQueue = DispatchQueue(label: "tensorfold.perception.vision", qos: .userInitiated)
+  private let previewQueue = DispatchQueue(label: "waytone.preview", qos: .userInitiated)
+  private var preview: (id: ObjectIdentifier, outlines: Bool, display: (CGImage) -> Void)?
+  private var renderingPreview = false
+  private var lastPreviewTime: TimeInterval = 0
+  private var sessionGeneration = 0
   private var settings = try! PerceptionSettings(nil)
   private let meshes = MeshStore()
   private var active = false
@@ -61,10 +66,16 @@ final class PerceptionController: NSObject, ARSessionDelegate {
     guard ARWorldTrackingConfiguration.isSupported else {
       completion(.failure(PerceptionError("E_AR_UNSUPPORTED", "This device doesn’t support the camera tracking Waytone needs."))); return
     }
+    let generation = processingQueue.sync { sessionGeneration }
     let begin = { [weak self] in
       guard let self else { return }
       DispatchQueue.main.async {
-        if self.active { self.stopInternal() }
+        let (current, running) = self.processingQueue.sync { (self.sessionGeneration, self.active) }
+        guard current == generation else {
+          completion(.failure(PerceptionError("E_SESSION_INACTIVE", "Camera startup was cancelled.")))
+          return
+        }
+        if running { self.stopInternal() }
         let configuration = ARWorldTrackingConfiguration()
         configuration.planeDetection = [.horizontal, .vertical]
         if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
@@ -114,10 +125,16 @@ final class PerceptionController: NSObject, ARSessionDelegate {
     session.pause()
     processingQueue.sync {
       active = false
+      sessionGeneration += 1
+      preview = nil
+      lastPreviewTime = 0
       staleTimer?.cancel()
       staleTimer = nil
       latestSnapshot = nil
       latestPeople = []
+      lastPersonScanTimestampMs = nil
+      personTaskRunning = false
+      lastPersonRequestUptime = 0
       captureInProgress = false
       latestCaptureURI = nil
       lastCaptureAt = nil
@@ -161,6 +178,7 @@ final class PerceptionController: NSObject, ARSessionDelegate {
     let recognizeText = options?["recognizeText"] as? Bool ?? settings.recognizeText
     let quality = options?["jpegQuality"] as? Double ?? 0.85
     let captureSettings = settings
+    let generation = sessionGeneration
     captureInProgress = true
     visionQueue.async {
       var people: [[String: Any]] = []
@@ -185,9 +203,8 @@ final class PerceptionController: NSObject, ARSessionDelegate {
         catch { captureError = PerceptionError("E_CAPTURE", "JPEG capture failed: \(error.localizedDescription)") }
       }
       self.processingQueue.async {
-        guard self.active else {
-          self.captureInProgress = false
-          PerceptionVision.pruneCaptures(directory: self.captureDirectory)
+        guard self.active, generation == self.sessionGeneration else {
+          if let uri = image?["uri"] as? String { _ = PerceptionVision.releaseCapture(uri, directory: self.captureDirectory) }
           completion(.failure(PerceptionError("E_SESSION_INACTIVE", "The perception session stopped during capture.")))
           return
         }
@@ -221,7 +238,30 @@ final class PerceptionController: NSObject, ARSessionDelegate {
     }
   }
 
-  func session(_ session: ARSession, didUpdate frame: ARFrame) { process(frame: frame, allowVision: true, force: false) }
+  func setPreview(id: ObjectIdentifier, outlines: Bool = false, display: ((CGImage) -> Void)?) {
+    processingQueue.async {
+      if let display { self.preview = (id, outlines, display) }
+      else if self.preview?.id == id { self.preview = nil }
+    }
+  }
+
+  func session(_ session: ARSession, didUpdate frame: ARFrame) {
+    process(frame: frame, allowVision: true, force: false)
+    guard active, let preview, !renderingPreview, frame.timestamp - lastPreviewTime >= 0.08 else { return }
+    renderingPreview = true
+    lastPreviewTime = frame.timestamp
+    let buffer = frame.capturedImage
+    let orientation = settings.orientation
+    let generation = sessionGeneration
+    previewQueue.async {
+      let image = PerceptionVision.preview(buffer, orientation: orientation, outlines: preview.outlines)
+      self.processingQueue.async {
+        self.renderingPreview = false
+        guard self.active, generation == self.sessionGeneration, self.preview?.id == preview.id, let image else { return }
+        preview.display(image)
+      }
+    }
+  }
 
   func session(_ session: ARSession, didAdd anchors: [ARAnchor]) {
     for case let anchor as ARMeshAnchor in anchors { meshes.update(anchor) }
@@ -342,6 +382,10 @@ final class PerceptionController: NSObject, ARSessionDelegate {
       "sensorHealth": sensorHealth, "obstacles": freshGeometry ? analysis.obstacles : [],
       "objects": objects, "freeSeats": seats, "ocr": validOCR
     ]
+    if !stale && isNormalTracking(frame.camera.trackingState) {
+      let up = -Double(frame.camera.transform.columns.2.y)
+      snapshot["pitchDegrees"] = asin(max(-1, min(1, up))) * 180 / Double.pi
+    }
     if mode == "capture", freshGeometry,
        let centre = Geometry.measure(depth: frame.sceneDepth, bounds: ["x": 0.47, "y": 0.47, "width": 0.06, "height": 0.06],
                                      intrinsics: frame.camera.intrinsics, resolution: frame.camera.imageResolution, settings: settings),
@@ -362,13 +406,18 @@ final class PerceptionController: NSObject, ARSessionDelegate {
       } else if !settings.detectPeople {
         evidence.append(["kind": "person-scan-unavailable", "detail": "Person detection is disabled, so seat occupancy is unknown."])
       } else if let scan = lastPersonScanTimestampMs, abs(timestamp - scan) <= 2500 {
+        // Both bounds use raw sensor coordinates. In portrait, sensor Y runs across the screen.
+        let portrait = settings.orientation == .left || settings.orientation == .right
+        let axis = portrait ? "y" : "x"
+        let extent = portrait ? "height" : "width"
         var overlapped = false
         for person in people {
           guard let seatBounds = seat["bounds"] as? [String: Double], let personBounds = person["bounds"] as? [String: Double],
-            let seatDistance = seat["distanceMeters"] as? Double else { overlapped = true; break }
-          let seatLeft = seatBounds["x"]!, seatRight = seatLeft + seatBounds["width"]!
-          let personLeft = personBounds["x"]!, personRight = personLeft + personBounds["width"]!
-          let overlap = max(0, min(seatRight, personRight) - max(seatLeft, personLeft))
+            let seatDistance = seat["distanceMeters"] as? Double,
+            let seatStart = seatBounds[axis], let seatSize = seatBounds[extent],
+            let personStart = personBounds[axis], let personSize = personBounds[extent]
+          else { overlapped = true; break }
+          let overlap = min(seatStart + seatSize, personStart + personSize) - max(seatStart, personStart)
           let personDistance = person["distanceMeters"] as? Double
           if overlap > 0 && (personDistance.map { abs(seatDistance - $0) < 1.0 } ?? true) {
             overlapped = true
@@ -402,16 +451,19 @@ final class PerceptionController: NSObject, ARSessionDelegate {
     lastPersonRequestUptime = now
     personTaskRunning = true
     let scanSettings = settings
+    let generation = sessionGeneration
     visionQueue.async {
-      do {
-        let people = try PerceptionVision.people(frame: frame, settings: scanSettings)
-        self.processingQueue.async {
-          self.personTaskRunning = false
-          if self.active { self.updatePeople(people, timestamp: Geometry.timestamp(frame.timestamp)) }
+      let result = Result { try PerceptionVision.people(frame: frame, settings: scanSettings) }
+      self.processingQueue.async {
+        guard self.active, generation == self.sessionGeneration else { return }
+        self.personTaskRunning = false
+        switch result {
+        case .success(let people):
+          self.updatePeople(people, timestamp: Geometry.timestamp(frame.timestamp))
+        case .failure(let error):
+          self.lastPersonScanTimestampMs = nil
+          self.report("E_VISION", "On-device person detection failed: \(error.localizedDescription)", recoverable: true)
         }
-      } catch {
-        self.processingQueue.async { self.personTaskRunning = false }
-        self.report("E_VISION", "On-device person detection failed: \(error.localizedDescription)", recoverable: true)
       }
     }
   }

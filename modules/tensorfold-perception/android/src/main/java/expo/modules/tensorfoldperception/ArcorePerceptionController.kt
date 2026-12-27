@@ -5,10 +5,16 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.ImageFormat
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
 import android.media.ImageReader
 import android.os.Handler
@@ -29,6 +35,8 @@ import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.UUID
 import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.sqrt
 import kotlin.math.max
 
 class ArcorePerceptionController(
@@ -59,6 +67,29 @@ class ArcorePerceptionController(
   private var cameraOnlyReason: String? = null
   private var cameraStartCompletion: ((Result<Map<String, Any?>>) -> Unit)? = null
   private var lastErrorAt = 0L
+  @Volatile private var preview: CameraPreviewView? = null
+  private val sensors = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+  private var pitchDegrees: Double? = null
+  private val tilt = object : SensorEventListener {
+    override fun onSensorChanged(event: SensorEvent) {
+      val (x, y, z) = event.values
+      val magnitude = sqrt((x * x + y * y + z * z).toDouble())
+      if (magnitude in 7.0..12.0) {
+        pitchDegrees = Math.toDegrees(asin((-z / magnitude).coerceIn(-1.0, 1.0)))
+      }
+    }
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+  }
+
+  fun setPreview(view: CameraPreviewView) { preview = view }
+  fun clearPreview(view: CameraPreviewView) { if (preview === view) preview = null }
+
+  private fun startTilt() {
+    val manager = sensors ?: return
+    val gravity = manager.getDefaultSensor(Sensor.TYPE_GRAVITY)
+      ?: manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+    manager.registerListener(tilt, gravity, SensorManager.SENSOR_DELAY_UI, handler)
+  }
 
   fun capabilities(): Map<String, Any?> {
     val availability = ArCoreApk.getInstance().checkAvailability(context)
@@ -130,11 +161,13 @@ class ArcorePerceptionController(
         config.depthMode = if (depthSupported) Config.DepthMode.AUTOMATIC else Config.DepthMode.DISABLED
         config.focusMode = Config.FocusMode.AUTO
         config.updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
+        config.textureUpdateMode = Config.TextureUpdateMode.EXPOSE_HARDWARE_BUFFER
         config.planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
         created.configure(config)
         created.resume()
         session = created
         active = true
+        startTilt()
         latestSnapshot = null
         val result = mutableMapOf<String, Any?>("active" to true, "capabilities" to capabilities())
         settings.stepLength?.let { result["stepLengthMeters"] = it }
@@ -166,7 +199,9 @@ class ArcorePerceptionController(
   }
 
   private fun stopInternal() {
-    handler.removeCallbacksAndMessages(null)
+    handler.removeCallbacks(tick)
+    sensors?.unregisterListener(tilt)
+    pitchDegrees = null
     active = false
     latestSnapshot = null
     captureInProgress = false
@@ -212,7 +247,7 @@ class ArcorePerceptionController(
       var completed = false
       try {
         val snapshot = process(options ?: emptyMap())
-        val image = snapshot["image"] as? Map<String, Any?>
+        val image = snapshot["image"] as? Map<*, *>
         latestCaptureURI = image?.get("uri") as? String
         lastCaptureAt = (snapshot["cameraTimestampMs"] as? Number)?.toDouble()
         if (image == null) SceneImage.pruneCaptures(context)
@@ -278,6 +313,8 @@ class ArcorePerceptionController(
     val current = session ?: throw PerceptionException("E_SESSION_INACTIVE", "The perception session is not active.")
     val frame = current.update()
     val camera = frame.camera
+    val rotation = activityProvider()?.let { SceneImage.rotationDegrees(it, current.cameraConfig.cameraId) } ?: 0
+    analyzer.rotation = rotation
     val cameraTimestamp = DepthAnalyzer.timestamp(frame.androidCameraTimestamp)
     var depthImage: Image? = null
     var confidenceImage: Image? = null
@@ -298,7 +335,7 @@ class ArcorePerceptionController(
       val age = max(0.0, measuredAge)
       val measuredDepthAge = depthTimestamp?.let { System.currentTimeMillis() - it }
       val depthAge = measuredDepthAge?.let { max(0.0, it) }
-      val analysis = if (depthImage != null) analyzer.analyze(depthImage!!, confidenceImage, camera, settings) else null
+      val analysis = depthImage?.let { analyzer.analyze(it, confidenceImage, camera, settings) }
       val stale = measuredAge > settings.maximumFrameAgeMs || measuredAge < -100 || (measuredDepthAge != null && (measuredDepthAge > settings.maximumFrameAgeMs || measuredDepthAge < -100))
       val timestampMisaligned = alignmentDelta != null && alignmentDelta > settings.maximumAlignmentAgeMs
       val aspectMisaligned = analysis != null && !analysis.aligned
@@ -335,7 +372,6 @@ class ArcorePerceptionController(
       if (captureOptions != null) {
         cameraImage = frame.acquireCameraImage()
         val activity = activityProvider() ?: throw PerceptionException("E_ACTIVITY", "The Android activity is unavailable.")
-        val rotation = SceneImage.rotationDegrees(activity, current.cameraConfig.cameraId)
         val recognizeText = captureOptions["recognizeText"] as? Boolean ?: settings.recognizeText
         if (recognizeText) {
           ocr = recognize(cameraImage, frame, rotation, if (depthState == "available") depthImage else null, confidenceImage)
@@ -346,8 +382,18 @@ class ArcorePerceptionController(
           image = SceneImage.writeJPEG(activity, cameraImage, rotation, (quality * 100).toInt(), cameraTimestamp)
         }
       }
+      if (captureOptions == null && preview != null && !stale) {
+        try {
+          cameraImage = frame.acquireCameraImage()
+          preview?.offer(cameraImage, rotation)
+        } catch (_: NotYetAvailableException) {
+          // Missing preview frames must not interrupt depth warnings.
+        }
+      }
       val snapshot = mutableMapOf<String, Any?>(
         "id" to UUID.randomUUID().toString(), "source" to "arcore",
+        "pitchDegrees" to if (camera.trackingState == TrackingState.TRACKING)
+          Math.toDegrees(asin((-camera.pose.zAxis[1]).toDouble().coerceIn(-1.0, 1.0))) else pitchDegrees,
         "mode" to (if (captureOptions == null) "proximity" else "capture"),
         "cameraTimestampMs" to cameraTimestamp, "depthTimestampMs" to depthTimestamp,
         "capturedAtMs" to System.currentTimeMillis().toDouble(), "trackingState" to tracking(camera.trackingState),
@@ -405,13 +451,15 @@ class ArcorePerceptionController(
       depthSupportDetermined = true
       latestSnapshot = null
       openedReader.setOnImageAvailableListener({
+        // The handler may still have a queued callback for a reader closed by stop().
+        if (cameraReader !== openedReader) return@setOnImageAvailableListener
         val image = openedReader.acquireLatestImage() ?: return@setOnImageAvailableListener
-        if (cameraReader !== openedReader) {
-          image.close()
-          return@setOnImageAvailableListener
-        }
         latestCameraImage?.close()
         latestCameraImage = image
+        val view = preview
+        if (view != null && active) activityProvider()?.let {
+          view.offer(image, SceneImage.rotationDegrees(it, id))
+        }
       }, handler)
       manager.openCamera(id, object : CameraDevice.StateCallback() {
         override fun onOpened(device: CameraDevice) {
@@ -421,7 +469,7 @@ class ArcorePerceptionController(
           }
           cameraDevice = device
           try {
-            device.createCaptureSession(listOf(openedReader.surface), object : CameraCaptureSession.StateCallback() {
+            val callback = object : CameraCaptureSession.StateCallback() {
               override fun onConfigured(captureSession: CameraCaptureSession) {
                 if (cameraReader !== openedReader) {
                   captureSession.close()
@@ -434,6 +482,7 @@ class ArcorePerceptionController(
                   }.build()
                   captureSession.setRepeatingRequest(request, null, handler)
                   active = true
+                  startTilt()
                   latestSnapshot = null
                   val result = mutableMapOf<String, Any?>("active" to true, "capabilities" to capabilities())
                   settings.stepLength?.let { result["stepLengthMeters"] = it }
@@ -449,7 +498,11 @@ class ArcorePerceptionController(
                 captureSession.close()
                 cameraFailed(openedReader, "The camera capture session could not be configured.", completion)
               }
-            }, handler)
+            }
+            device.createCaptureSession(SessionConfiguration(
+              SessionConfiguration.SESSION_REGULAR, listOf(OutputConfiguration(openedReader.surface)),
+              { task -> handler.post(task) }, callback
+            ))
           } catch (error: Exception) {
             cameraFailed(openedReader, "Camera capture could not start: ${error.message ?: error.javaClass.simpleName}", completion)
           }
@@ -484,9 +537,8 @@ class ArcorePerceptionController(
     if (cameraReader !== reader) return
     val wasActive = active
     if (wasActive) reportThrottled("E_CAMERA_UNAVAILABLE", message, true)
-    closeCameraOnly()
-    active = false
-    latestSnapshot = null
+    cameraStartCompletion = null
+    stopInternal()
     if (wasActive) reportUnavailableStatus(message)
     else completion(Result.failure(PerceptionException("E_CAMERA_UNAVAILABLE", message)))
   }
@@ -555,6 +607,7 @@ class ArcorePerceptionController(
     }
     val snapshot = mutableMapOf<String, Any?>(
       "id" to UUID.randomUUID().toString(), "source" to "camera2",
+      "pitchDegrees" to pitchDegrees,
       "mode" to (if (captureOptions == null) "proximity" else "capture"),
       "cameraTimestampMs" to cameraTimestamp, "depthTimestampMs" to null,
       "capturedAtMs" to now.toDouble(), "trackingState" to trackingState,
@@ -580,7 +633,7 @@ class ArcorePerceptionController(
           val rect = element.boundingBox ?: continue
           val bounds = SceneImage.sensorBounds(rect, image.width, image.height, rotation)
           output.add(mapOf(
-            "text" to element.text, "confidence" to (element.confidence?.toDouble() ?: 0.0),
+            "text" to element.text, "confidence" to element.confidence.toDouble(),
             "bounds" to bounds, "direction" to cameraOnlyDirection(bounds)
           ))
         }
@@ -617,7 +670,7 @@ class ArcorePerceptionController(
           val bounds = SceneImage.sensorBounds(rect, image.width, image.height, rotation)
           val measurement = if (depthImage != null) analyzer.measure(depthImage, confidenceImage, bounds, frame.camera.imageIntrinsics) else null
           val item = mutableMapOf<String, Any>(
-            "text" to element.text, "confidence" to (element.confidence?.toDouble() ?: 0.0),
+            "text" to element.text, "confidence" to element.confidence.toDouble(),
             "bounds" to bounds, "direction" to (measurement?.direction ?: analyzer.directionForBounds(bounds, frame.camera.imageIntrinsics))
           )
           measurement?.distance?.let { item["distanceMeters"] = it }
@@ -629,10 +682,11 @@ class ArcorePerceptionController(
   }
 
   private fun emitWarnings(snapshot: Map<String, Any?>) {
-    val obstacles = (snapshot["obstacles"] as? List<Map<String, Any>>) ?: emptyList()
-    for (obstacle in obstacles) {
-      val distance = obstacle["nearestDistanceMeters"] as? Double ?: continue
-      if (distance > settings.warningDistance) continue
+    val obstacles = snapshot["obstacles"] as? List<*> ?: return
+    val obstacle = obstacles.filterIsInstance<Map<*, *>>()
+      .minByOrNull { it["nearestDistanceMeters"] as? Double ?: Double.MAX_VALUE } ?: return
+    val distance = obstacle["nearestDistanceMeters"] as? Double ?: return
+    if (distance <= settings.warningDistance) {
       val warning = mapOf<String, Any?>(
         "timestampMs" to System.currentTimeMillis().toDouble(), "snapshotId" to snapshot["id"],
         "severity" to (if (distance <= settings.criticalDistance) "critical" else "warning"),
@@ -668,8 +722,8 @@ class ArcorePerceptionController(
   }
 
   private fun reportUnavailableStatus(message: String) {
-    val previous = latestSnapshot?.get("sensorHealth") as? Map<String, Any?> ?: emptyMap()
-    val issues = (previous["issues"] as? List<String> ?: emptyList()) + message
+    val previous = latestSnapshot?.get("sensorHealth") as? Map<*, *> ?: emptyMap<String, Any?>()
+    val issues = (previous["issues"] as? List<*>)?.filterIsInstance<String>().orEmpty() + message
     val health = previous.toMutableMap()
     health["fresh"] = false
     health["issues"] = issues

@@ -416,6 +416,8 @@ class SpeechController(
     return VoiceException(code, "$prefix: $detail")
   }
 
+  fun initializing(): Boolean = !destroyed && !ready && initializationError == null
+
   fun offlineSpeechStatus(): Pair<Boolean, String?> {
     if (destroyed) return false to "The voice module has been destroyed."
     if (!ready) {

@@ -10,6 +10,8 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 class TensorFoldPerceptionModule : Module() {
+  private val permissionLock = Any()
+  private var startGeneration = 0L
   private val controller by lazy {
     ArcorePerceptionController(
       requireNotNull(appContext.reactContext) { "React Application Context is null" },
@@ -28,6 +30,14 @@ class TensorFoldPerceptionModule : Module() {
     Name("TensorFoldPerception")
     Events("onPerceptionEvent")
 
+    View(CameraPreviewView::class) {
+      Prop("playing") { view: CameraPreviewView, playing: Boolean ->
+        view.bind(if (playing) controller else null)
+      }
+      Prop("outlines") { view: CameraPreviewView, outlines: Boolean -> view.outlines = outlines }
+      Prop("zoom") { view: CameraPreviewView, zoom: Float -> view.zoom = zoom }
+    }
+
     AsyncFunction("getCapabilities") { controller.capabilities() }
 
     AsyncFunction("isForeground") {
@@ -40,13 +50,23 @@ class TensorFoldPerceptionModule : Module() {
     }
 
     AsyncFunction("startSession") { options: Map<String, Any?>?, promise: Promise ->
+      val generation = synchronized(permissionLock) { ++startGeneration }
+      fun startIfGranted(granted: Boolean) {
+        synchronized(permissionLock) {
+          when {
+            generation != startGeneration -> promise.reject("E_SESSION_INACTIVE", "Camera startup was cancelled.", null)
+            !granted -> promise.reject("E_CAMERA_PERMISSION", "Camera access is required for on-device perception.", null)
+            else -> controller.start(options, completion(promise))
+          }
+        }
+      }
       val context = appContext.reactContext
       if (context == null) {
         promise.reject("E_CONTEXT", "React Application Context is null.", null)
         return@AsyncFunction
       }
       if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-        controller.start(options, completion(promise))
+        startIfGranted(true)
         return@AsyncFunction
       }
       val permissions = appContext.permissions
@@ -55,16 +75,15 @@ class TensorFoldPerceptionModule : Module() {
         return@AsyncFunction
       }
       permissions.askForPermissions({ response ->
-        if (response[Manifest.permission.CAMERA]?.status == PermissionsStatus.GRANTED) {
-          controller.start(options, completion(promise))
-        } else {
-          promise.reject("E_CAMERA_PERMISSION", "Camera access is required for on-device perception.", null)
-        }
+        startIfGranted(response[Manifest.permission.CAMERA]?.status == PermissionsStatus.GRANTED)
       }, Manifest.permission.CAMERA)
     }
 
     AsyncFunction("stopSession") { promise: Promise ->
-      controller.stop { promise.resolve(null) }
+      synchronized(permissionLock) {
+        startGeneration++
+        controller.stop { promise.resolve(null) }
+      }
     }
 
     AsyncFunction("captureScene") { options: Map<String, Any?>?, promise: Promise ->
@@ -81,7 +100,12 @@ class TensorFoldPerceptionModule : Module() {
       sendEvent("onPerceptionEvent", mapOf("type" to "lifecycle", "foreground" to true))
     }
 
-    OnDestroy { controller.shutdown() }
+    OnDestroy {
+      synchronized(permissionLock) {
+        startGeneration++
+        controller.shutdown()
+      }
+    }
   }
 
   private fun completion(promise: Promise, convertSnapshot: Boolean = false): (Result<Map<String, Any?>>) -> Unit = { result ->

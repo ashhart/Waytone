@@ -3,6 +3,7 @@ import ExpoModulesCore
 import UIKit
 
 private struct HapticRequest: Record {
+  @Field var cue: String?
   @Field var direction: String = "unknown"
   @Field var severity: String = "info"
   @Field var distanceMeters: Double?
@@ -171,7 +172,7 @@ public final class TensorFoldHapticsModule: Module {
       let close = request.distanceMeters.map { $0.isFinite && $0 >= 0 && $0 <= 1.5 } ?? false
       let intensity = min(severity.baseIntensity + (close ? 0.08 : 0), 1.0)
       let pattern = try CHHapticPattern(
-        events: hapticEvents(direction: direction, severity: severity, intensity: intensity),
+        events: hapticEvents(direction: direction, severity: severity, intensity: intensity, cue: request.cue),
         parameterCurves: []
       )
       let nextPlayer = try engine.makePlayer(with: pattern)
@@ -187,10 +188,25 @@ public final class TensorFoldHapticsModule: Module {
   private func hapticEvents(
     direction: HapticDirection,
     severity: HapticSeverity,
-    intensity: Float
+    intensity: Float,
+    cue: String?
   ) -> [CHHapticEvent] {
-    var pulses = direction.pulses
-    switch severity {
+    let long = HapticPulse(duration: 0.30, gapAfter: 0.14, continuous: true)
+    let short = HapticPulse(duration: 0.07, gapAfter: 0.11)
+    var pulses: [HapticPulse]
+    switch cue {
+    case "sensor": pulses = [long, long]
+    case "elevated": pulses = [short, short, long]
+    case "step-up": pulses = [short, long]
+    case "step-down": pulses = [long, short]
+    case "drop-off": pulses = [long, long, long]
+    default: pulses = []
+    }
+    if !pulses.isEmpty && cue != "sensor" {
+      pulses[pulses.count - 1].gapAfter = 0.30
+    }
+    if cue != "sensor" { pulses += direction.pulses }
+    switch cue == "sensor" ? .info : severity {
     case .info:
       break
     case .caution:

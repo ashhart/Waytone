@@ -2,6 +2,14 @@
 
 A standalone React Native application for eyes-free, on-device spatial assistance. TensorFold is the embedded language-inference engine, not a desktop server or a cloud fallback.
 
+## Using Waytone
+
+Choose **Guided practice** during setup or in Settings to try six lessons with the camera and microphone off. Practice covers interrupting speech, pausing and resuming, aiming the camera, recognising obstacle vibrations and responding to tracking loss.
+
+During guidance, tap the main area to ask a question or interrupt speech. Double-tap it to pause or resume. With VoiceOver, use a two-finger double-tap to pause or resume. With TalkBack, choose the corresponding action from the actions menu. You can also use the labelled buttons for these controls.
+
+Settings includes **High contrast**, **Large controls** and **Spoken camera alignment**. Open the magnifier for a live view at 1×, 2× or 4× and optional yellow edges. Zoom only changes the displayed preview. [Learn the vibration patterns](modules/tensorfold-haptics/README.md).
+
 ## Runtime architecture
 
 1. Native ARKit or ARCore captures timestamped camera, tracking, depth, and confidence data.
@@ -79,4 +87,4 @@ Use physical devices for camera, depth, Bluetooth, haptics, offline speech asset
 
 The example in the original vision prompt led the model to report an unoccupied chair for a virtual house. With the example removed, SmolVLM2-500M returned “house” for that same frame on the iOS simulator and Android emulator. The Qwen checkpoint passed file verification but its Metal pipeline failed to compile in the simulator. Physical LiDAR testing remains outstanding.
 
-The 27 automated tests passed. The iOS simulator and Android emulator ran the visual model locally. Camera accuracy, Bluetooth routing, speech playback, haptics and sustained performance still need testing on physical devices.
+Run `bun run verify` to check types, lint the project and exercise the guidance logic. Tests cover evidence checks, speech priority, camera alignment and recovery from stale or missing frames. Physical testing is still needed for camera accuracy, Bluetooth routing, speech, VoiceOver, TalkBack, haptics and sustained performance.

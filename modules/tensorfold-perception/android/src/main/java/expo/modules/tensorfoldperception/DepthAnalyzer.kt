@@ -24,6 +24,7 @@ data class DepthAnalysis(
 data class Measurement(val distance: Double, val direction: Map<String, Any>, val confidence: Double)
 
 class DepthAnalyzer {
+  var rotation = 0
   private var samples = FloatArray(0)
   private var cellCapacity = 0
 
@@ -164,7 +165,12 @@ class DepthAnalyzer {
     val principal = intrinsics.principalPoint
     val x = (nx * dimensions[0] - principal[0]) / focal[0] * z
     val y = (ny * dimensions[1] - principal[1]) / focal[1] * z
-    return doubleArrayOf(x, y, z)
+    return when (rotation) {
+      90 -> doubleArrayOf(-y, x, z)
+      180 -> doubleArrayOf(-x, -y, z)
+      270 -> doubleArrayOf(y, -x, z)
+      else -> doubleArrayOf(x, y, z)
+    }
   }
 
   companion object {

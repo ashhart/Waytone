@@ -6,6 +6,27 @@ import UIKit
 import Vision
 
 enum PerceptionVision {
+  private static let previewContext = CIContext(options: [.cacheIntermediates: false])
+
+  static func preview(_ buffer: CVPixelBuffer, orientation: CGImagePropertyOrientation, outlines: Bool) -> CGImage? {
+    let source = CIImage(cvPixelBuffer: buffer).oriented(orientation)
+    let scale = min(1, 1280 / max(source.extent.width, source.extent.height))
+    var image = source.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+    let bounds = image.extent
+    if outlines {
+      let edges = image.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
+        .applyingFilter("CIEdges", parameters: [kCIInputIntensityKey: 4.0])
+        .applyingFilter("CIColorControls", parameters: [kCIInputContrastKey: 4.0])
+      let stroke = edges.applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: 1.5])
+      let halo = edges.applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: 4.0])
+      let backed = CIImage(color: .black).applyingFilter("CIBlendWithMask",
+        parameters: [kCIInputBackgroundImageKey: image, kCIInputMaskImageKey: halo])
+      image = CIImage(color: CIColor(red: 1, green: 0.93, blue: 0)).applyingFilter("CIBlendWithMask",
+        parameters: [kCIInputBackgroundImageKey: backed, kCIInputMaskImageKey: stroke])
+    }
+    return previewContext.createCGImage(image, from: bounds)
+  }
+
   static func interfaceOrientation() -> CGImagePropertyOrientation {
     let readOrientation = {
       let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first

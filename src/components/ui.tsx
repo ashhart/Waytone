@@ -6,6 +6,7 @@ import {
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Symbol, type SymbolName } from './Symbol'
+import { useAppSettings } from '../lib/SettingsContext'
 
 const light = {
   background: '#f6f8fd', grouped: '#f1f2f7', card: '#ffffff', text: '#10131c',
@@ -20,8 +21,17 @@ const dark = {
   caution: '#ffc362', shadow: 'rgba(0, 0, 0, 0.28)',
 }
 
+const contrast = {
+  ...dark, background: '#000000', grouped: '#000000', text: '#ffffff', card: '#101010',
+  muted: '#f3f3f3', accent: '#ffed4a', action: '#ffed4a', actionText: '#000000',
+  subtle: '#171717', disabled: '#c7c7c7', disabledFill: '#202020', divider: '#e6e6e6', caution: '#ffed4a',
+}
+
 export function useColors() {
-  return useColorScheme() === 'dark' ? dark : light
+  const { settings } = useAppSettings()
+  const scheme = useColorScheme()
+  if (settings.highContrast) return contrast
+  return scheme === 'dark' ? dark : light
 }
 
 type ScreenProps = {
@@ -29,22 +39,25 @@ type ScreenProps = {
   header?: ReactNode
   footer?: ReactNode
   grouped?: boolean
+  onBackgroundPress?: () => void
+  onMagicTap?: () => void
 }
 
-export function Screen({ children, header, footer, grouped = false }: ScreenProps) {
+export function Screen({ children, header, footer, grouped = false, onBackgroundPress, onMagicTap }: ScreenProps) {
   const colors = useColors()
   const { width, fontScale } = useWindowDimensions()
   const inset = width < 365 ? 16 : 22
   const frame = [styles.frame, { paddingHorizontal: inset }]
+  const content = [frame, styles.content, { paddingTop: header ? 6 : 20, paddingBottom: footer ? 14 : 36 }]
   return (
     // Remount text measurements when Dynamic Type changes while a screen is visible.
-    <SafeAreaView key={fontScale} style={{ flex: 1, backgroundColor: grouped ? colors.grouped : colors.background }}>
-      <StatusBar barStyle={colors === dark ? 'light-content' : 'dark-content'} />
+    <SafeAreaView key={fontScale} onMagicTap={onMagicTap} style={{ flex: 1, backgroundColor: grouped ? colors.grouped : colors.background }}>
+      <StatusBar barStyle={colors === light ? 'dark-content' : 'light-content'} />
       {header && <View style={[frame, styles.navigation]}>{header}</View>}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }}>
-        <View style={[frame, styles.content, { paddingTop: header ? 6 : 20, paddingBottom: footer ? 14 : 36 }]}>
-          {children}
-        </View>
+        {onBackgroundPress
+          ? <Pressable accessible={false} focusable={false} onPress={onBackgroundPress} style={content}>{children}</Pressable>
+          : <View style={content}>{children}</View>}
       </ScrollView>
       {footer && <View style={[frame, styles.footer]}>{footer}</View>}
     </SafeAreaView>
@@ -90,23 +103,25 @@ type ButtonProps = {
 
 export function Button({ label, onPress, icon, secondary, disabled, busy, compact, hint }: ButtonProps) {
   const colors = useColors()
+  const { settings: { largeControls, highContrast } } = useAppSettings()
   const { width, fontScale } = useWindowDimensions()
   const inactive = !!(disabled || busy)
   const foreground = inactive ? colors.disabled : secondary ? colors.accent : colors.actionText
   const backgroundColor = inactive ? colors.disabledFill : secondary ? colors.subtle : colors.action
-  const showIcon = icon && width / fontScale >= (compact ? 360 : 210)
+  const showIcon = icon && width / fontScale >= (compact ? (largeControls ? 440 : 360) : 210)
   return (
     <Pressable
       accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint}
       accessibilityState={{ disabled: inactive, busy: !!busy }} disabled={inactive} onPress={onPress}
       style={({ pressed }) => [
-        styles.button, { backgroundColor, minHeight: compact ? 52 : 60, paddingHorizontal: compact ? 10 : 20 },
+        styles.button, { backgroundColor, minHeight: largeControls ? (compact ? 68 : 78) : (compact ? 52 : 60), paddingHorizontal: compact ? 10 : 20 },
+        highContrast && { borderWidth: 2, borderColor: inactive ? colors.disabled : colors.accent },
         !secondary && !inactive && { boxShadow: '0 5px 16px rgba(10, 80, 210, 0.15)' },
         pressed && styles.pressed,
       ]}>
       {busy ? <ActivityIndicator color={foreground} /> : showIcon && <Symbol name={icon} size={compact ? 18 : 20} color={foreground} />}
       <Text maxFontSizeMultiplier={compact ? 1.9 : 2.2}
-        style={{ fontSize: compact ? 16 : 18, color: foreground, fontWeight: '600', textAlign: 'center', flexShrink: 1 }}>
+        style={{ fontSize: largeControls ? (compact ? 20 : 23) : (compact ? 16 : 18), color: foreground, fontWeight: '600', textAlign: 'center', flexShrink: 1 }}>
         {label}
       </Text>
     </Pressable>
@@ -117,14 +132,19 @@ const glassAvailable = isGlassEffectAPIAvailable() && isLiquidGlassAvailable()
 
 export function NavigationButton({ label, icon, onPress }: { label: string; icon: SymbolName; onPress(): void }) {
   const colors = useColors()
+  const { settings } = useAppSettings()
+  const size = settings.largeControls ? 62 : 46
+  const glass = glassAvailable && !settings.highContrast
   return (
     <Pressable accessibilityLabel={label} accessibilityRole="button" onPress={onPress}
       style={({ pressed }) => [
-        styles.circle, !glassAvailable && { backgroundColor: colors.card, boxShadow: '0 2px 10px ' + colors.shadow },
+        styles.circle, { width: size, height: size, borderRadius: size / 2 },
+        !glass && { backgroundColor: colors.card, boxShadow: '0 2px 10px ' + colors.shadow },
+        settings.highContrast && { borderWidth: 2, borderColor: colors.accent },
         pressed && styles.pressed,
       ]}>
-      {glassAvailable && <GlassView isInteractive pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: 24 }]} />}
-      <Symbol name={icon} color={colors.text} size={23} />
+      {glass && <GlassView isInteractive pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: size / 2 }]} />}
+      <Symbol name={icon} color={colors.text} size={settings.largeControls ? 30 : 23} />
     </Pressable>
   )
 }

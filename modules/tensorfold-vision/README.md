@@ -72,4 +72,4 @@ On the Android API 36 arm64 emulator with 6 GiB RAM, the real settings surface i
 
 An earlier probe produced the label “unoccupied chair” for a virtual house. After removing the example labels from the prompt, SmolVLM2-500M returned “house” on both the iOS simulator and Android emulator. The app reported the appearance without a location or distance.
 
-Physical camera, depth, audio routing, haptics and sustained performance still need testing on devices.
+Guidance tests cover object queries, seat evidence, direction and step estimates, stale snapshots and malformed model output. Physical testing is still needed to evaluate recognition accuracy, camera and depth behaviour, audio routing, haptics and sustained performance.

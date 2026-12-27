@@ -64,7 +64,7 @@ export interface SeatCandidate extends SceneObject {
 
 export interface SceneWarning {
   id: string;
-  kind: 'obstacle' | 'step-up' | 'step-down' | 'drop-off' | 'sensor';
+  kind: 'obstacle' | 'elevated' | 'step-up' | 'step-down' | 'drop-off' | 'sensor';
   severity: 'info' | 'caution' | 'urgent';
   message: string;
   observedAt: number;
@@ -91,6 +91,7 @@ export interface SceneSnapshot {
   depthState: DepthState;
   validDepthFraction: number;
   centerDepthMeters?: number;
+  pitchDegrees?: number;
   cameraOrientation: 'calibrated-forward' | 'camera-forward' | 'unknown';
   objects: SceneObject[];
   freeSeats: SeatCandidate[];

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { AccessibilityInfo, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
+import { AccessibilityInfo, Linking, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import { router, useIsFocused } from 'expo-router'
 import { Body, Button, Heading, NavigationButton, Screen, useColors } from '../components/ui'
 import { WaytoneSignal } from '../components/WaytoneSignal'
+import { Magnifier } from '../components/Magnifier'
+import { useAppSettings } from '../lib/SettingsContext'
 import { Symbol } from '../components/Symbol'
 import { useGuidance } from '../lib/guidance/useGuidance'
 import type { GuidanceController } from '../lib/guidance/types'
@@ -29,7 +31,8 @@ function QuickQuestions({ disabled = false, selected, ask }: {
 }) {
   const colors = useColors()
   const { width, fontScale } = useWindowDimensions()
-  const vertical = width / fontScale < 365
+  const { settings } = useAppSettings()
+  const vertical = settings.largeControls || width / fontScale < 365
   return (
     <View style={{ flexDirection: vertical ? 'column' : 'row', gap: 10 }}>
       {questions.map((item) => (
@@ -38,13 +41,15 @@ function QuickQuestions({ disabled = false, selected, ask }: {
           aria-pressed={Platform.OS === 'web' ? selected === item : undefined} onPress={() => ask(item)}
           style={({ pressed }) => [
             styles.question, vertical ? styles.listItem : styles.tile,
+            settings.largeControls && { minHeight: 76 },
+            settings.highContrast && { borderColor: colors.divider, borderWidth: 2 },
             { backgroundColor: selected === item ? colors.subtle : colors.card, boxShadow: '0 3px 14px ' + colors.shadow },
             pressed && styles.pressed,
           ]}>
-          <Symbol name={item.icon} color={disabled ? colors.disabled : colors.accent} size={vertical ? 25 : 32} />
+          <Symbol name={item.icon} color={disabled ? colors.disabled : colors.accent} size={settings.largeControls ? 34 : vertical ? 25 : 32} />
           <View style={vertical ? { flex: 1 } : styles.tileLabel}>
             <Text style={{
-              color: disabled ? colors.disabled : colors.text, fontSize: vertical ? 17 : 15, fontWeight: '600',
+              color: disabled ? colors.disabled : colors.text, fontSize: settings.largeControls ? 22 : vertical ? 17 : 15, fontWeight: '600',
               letterSpacing: -0.3, textAlign: vertical ? 'left' : 'center',
             }}>{item.label}</Text>
           </View>
@@ -109,6 +114,7 @@ export default function Guide() {
 
 function PhoneGuide() {
   const guide = useGuidance()
+  const { settings, update } = useAppSettings()
   const colors = useColors()
   const focused = useIsFocused()
   const { height, fontScale } = useWindowDimensions()
@@ -123,12 +129,60 @@ function PhoneGuide() {
   const compact = height / fontScale < 740 || displayAnswer
   const size = compact ? 110 : Math.min(250, height * 0.25)
   const lidar = Platform.OS === 'ios' && guide.depthSupported
-  const prompt = !displayAnswer && !guide.processing && !guide.speaking && !lidar ? 'Point your camera and ask a question.' : ''
-  const message = guide.statusMessage || prompt
+  const prompt = active && !guide.processing ? 'Tap anywhere to ask or interrupt.' : ''
+  const message = guide.alertMessage || guide.trackingIssue || guide.statusMessage || prompt
+  const showCamera = active && settings.magnifier && focused
+  const alert = !!guide.alertMessage || !!guide.trackingIssue
+  const lastTap = useRef(0)
+  const reader = useRef(false)
+  const pendingTap = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const latestTalk = useRef(talk)
+  latestTalk.current = talk
 
   useEffect(() => {
-    if (guide.state === 'idle') void guide.start()
-  }, [guide])
+    void AccessibilityInfo.isScreenReaderEnabled().then(value => { reader.current = value })
+    const subscription = AccessibilityInfo.addEventListener('screenReaderChanged', value => { reader.current = value })
+    return () => subscription.remove()
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      clearTimeout(pendingTap.current)
+      lastTap.current = 0
+    }
+  }, [focused, active])
+
+  function toggleGuidance() {
+    if (!starting && focused) void (active ? guide.stop() : guide.start())
+  }
+
+  function talk() {
+    if (!active || !focused) return
+    if (listening) {
+      AccessibilityInfo.announceForAccessibility('Listening. Ask your question.')
+      return
+    }
+    lastAnnouncement.current.listening = false
+    void guide.ask()
+  }
+
+  function tapSurface() {
+    if (reader.current) return active ? talk() : toggleGuidance()
+    const now = Date.now()
+    clearTimeout(pendingTap.current)
+    if (now - lastTap.current < 300) {
+      lastTap.current = 0
+      toggleGuidance()
+    } else {
+      lastTap.current = now
+      if (guide.speaking || guide.processing) talk()
+      else if (active) pendingTap.current = setTimeout(() => latestTalk.current(), 300)
+    }
+  }
+
+  useEffect(() => {
+    if (focused && guide.state === 'idle') void guide.start()
+  }, [focused, guide])
 
   useEffect(() => {
     if (!focused) {
@@ -137,13 +191,13 @@ function PhoneGuide() {
     }
     const previous = lastAnnouncement.current
     const messages = []
-    if (limited && !previous.limited) messages.push('Camera tracking or depth measurements are limited.')
+    if (limited && !previous.limited && !guide.trackingIssue && !guide.speaking) messages.push('Camera tracking or depth measurements are limited.')
     if (listening && !previous.listening) messages.push('Waytone is listening.')
 
     // Silent recognizer restarts belong to the same hands-free turn.
     lastAnnouncement.current = { limited, listening: active && (listening || previous.listening) }
     if (messages.length) AccessibilityInfo.announceForAccessibilityWithOptions(messages.join(' '), { queue: true })
-  }, [active, focused, limited, listening])
+  }, [active, focused, limited, listening, guide.trackingIssue, guide.speaking])
 
   function signalMode() {
     if (unavailable) return 'unavailable'
@@ -154,44 +208,74 @@ function PhoneGuide() {
     return listening ? 'listening' : 'idle'
   }
 
+  // VoiceOver reads the action name on Fabric. TalkBack reads its label.
+  const actions: { name: string; run: () => void }[] = [
+    { name: active ? 'Pause guidance' : 'Resume guidance', run: toggleGuidance },
+  ]
+  if (active) {
+    actions.push(
+      { name: 'Scan ahead', run: () => void guide.ask('What is ahead?') },
+      { name: 'Read text', run: () => void guide.ask('Read this') },
+      { name: 'Find a seat', run: () => void guide.ask('Find a free seat') },
+      { name: 'Stop speech', run: () => void guide.stopSpeech() },
+    )
+  }
+  if (guide.liveDepth && lidar) actions.push({ name: 'Measure ahead', run: () => void guide.ask('How far ahead?') })
+  if (guide.lastAnswer) actions.push({ name: 'Repeat last answer', run: () => void guide.repeat() })
+
   const header = (
     <>
       <Heading>Waytone</Heading>
-      <NavigationButton label="Settings" icon="settings" onPress={() => router.push('/settings')} />
+      <View style={{ flexDirection: 'row', gap: 10 }}>
+        {active && <NavigationButton label={settings.magnifier ? 'Close magnifier' : 'Open magnifier'}
+          icon={settings.magnifier ? 'close' : 'magnify'} onPress={() => void update({ magnifier: !settings.magnifier })} />}
+        <NavigationButton label="Settings" icon="settings" onPress={() => router.push('/settings')} />
+      </View>
     </>
   )
 
   const controls = (
     <>
+      {alert && <Text style={{ color: colors.caution, fontSize: 18, fontWeight: '700', textAlign: 'center' }}
+        maxFontSizeMultiplier={1.75}>{guide.alertMessage || (guide.cameraLive ? 'Depth unavailable' : 'Tracking lost')}</Text>}
       <Button
         label={unavailable ? 'Try again' : starting ? 'Starting Waytone' : active ? 'Pause Waytone' : 'Start Waytone'}
         icon={unavailable ? 'repeat' : active ? 'pause' : 'start'} busy={starting}
         hint={active ? 'Stops the camera and microphone' : 'Starts camera and voice guidance'}
-        onPress={() => void (active ? guide.stop() : guide.start())}
+        onPress={toggleGuidance}
       />
       <View style={{ flexDirection: 'row', gap: 12 }}>
         <View style={{ flex: 1 }}>
           <Button compact secondary icon="mic" label="Ask by voice"
-            disabled={!active || guide.processing || listening}
+            disabled={!active || listening}
             hint={guide.speaking ? 'Interrupts speech and starts listening for your question' : 'Starts listening for your question'}
-            onPress={() => {
-              lastAnnouncement.current.listening = false
-              void guide.ask()
-            }}
+            onPress={talk}
           />
         </View>
         <View style={{ flex: 1 }}>
           <Button compact secondary icon="stop" label="Stop speech"
-            disabled={!guide.speaking} onPress={() => void guide.stopSpeech()} />
+            disabled={!guide.speaking && !guide.processing} onPress={() => void guide.stopSpeech()} />
         </View>
       </View>
     </>
   )
 
   return (
-    <Screen header={header} footer={controls}>
-      <View style={[styles.status, { gap: compact ? 8 : 12 }]}>
-        {fontScale < 1.7 && <WaytoneSignal mode={signalMode()} size={size} />}
+    <Screen header={header} footer={controls} onBackgroundPress={starting ? undefined : tapSurface} onMagicTap={toggleGuidance}>
+      {showCamera && <Magnifier live={guide.cameraLive} onTalk={tapSurface} />}
+      <Pressable
+        accessible accessibilityRole="button"
+        accessibilityLabel={[guideTitle(guide), limited && 'Limited guidance', message, guide.alignmentHint].filter(Boolean).join('. ')}
+        accessibilityHint={active ? 'Activate to interrupt and ask. Use accessibility actions to scan, repeat or pause.' : 'Activate to start guidance.'}
+        accessibilityActions={actions.map(({ name }) => ({ name, label: name }))}
+        onAccessibilityAction={({ nativeEvent }) => actions.find(action => action.name === nativeEvent.actionName)?.run()}
+        onAccessibilityTap={active ? talk : toggleGuidance}
+        onMagicTap={toggleGuidance}
+        onAccessibilityEscape={() => { if (active) void guide.stop() }}
+        onPress={unavailable ? toggleGuidance : tapSurface}
+        disabled={starting}
+        style={[styles.status, { gap: compact ? 8 : 12 }]}>
+        {!showCamera && fontScale < 1.7 && <WaytoneSignal mode={signalMode()} size={size} />}
         <Heading center>{guideTitle(guide)}</Heading>
         {limited && (
           <View style={styles.statusLine} accessible>
@@ -199,13 +283,20 @@ function PhoneGuide() {
             <Text style={{ color: colors.caution, fontSize: 16, fontWeight: '600' }}>Limited guidance</Text>
           </View>
         )}
-        {!!message && <Body center muted>{message}</Body>}
-        {lidar && active && (
-          <Button compact secondary icon="scan" label={guide.liveDepth ? 'How far ahead?' : 'Waiting for LiDAR'}
-            disabled={!guide.liveDepth || guide.processing}
-            hint="Measures the distance at the centre of the camera view using LiDAR"
-            onPress={() => void guide.ask('How far ahead?')} />
-        )}
+        {!!message && !guide.alertMessage && (alert
+          ? <Text style={{ color: colors.caution, fontSize: 20, fontWeight: '700', textAlign: 'center' }}>{message}</Text>
+          : <Body center muted>{message}</Body>)}
+        {!!guide.alignmentHint && !alert && <Body center>{guide.alignmentHint}</Body>}
+      </Pressable>
+      {lidar && active && (
+        <Button compact secondary icon="scan" label={guide.liveDepth ? 'How far ahead?' : 'Waiting for LiDAR'}
+          disabled={!guide.liveDepth || guide.processing}
+          hint="Measures the distance at the centre of the camera view using LiDAR"
+          onPress={() => void guide.ask('How far ahead?')} />
+      )}
+      {/permission|denied|restricted|device settings/i.test(message) &&
+        <Button compact secondary label="Open device settings" onPress={() => void Linking.openSettings()} />}
+      <View style={{ gap: 8 }}>
         {guide.voice && !guide.voice.available && guide.voice.reason && guide.voice.reason !== guide.statusMessage &&
           <Body center muted small>{guide.voice.reason}</Body>}
         {route && route !== 'unknown' && (

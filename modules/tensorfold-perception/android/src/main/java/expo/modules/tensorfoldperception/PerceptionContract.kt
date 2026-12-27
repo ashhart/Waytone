@@ -28,7 +28,7 @@ object PerceptionContract {
       objects.add(sceneObject(
         id = "$snapshotId-$sector", label = "obstacle", confidence = confidence,
         direction = direction(asMap(obstacle["direction"])), clock = clock(asMap(obstacle["direction"])),
-        distance = number(obstacle["robustDistanceMeters"]) ?: number(obstacle["nearestDistanceMeters"]),
+        distance = number(obstacle["nearestDistanceMeters"]) ?: number(obstacle["robustDistanceMeters"]),
         steps = stepCount(obstacle),
         evidence = listOf("Measured raw-depth sector $sector with ${(validFraction * 100).roundToInt()} percent valid pixels.")
       ))
@@ -79,6 +79,7 @@ object PerceptionContract {
       "objects" to objects, "freeSeats" to freeSeats, "recognizedText" to recognizedText, "notes" to notes
     )
     val image = asMap(native["image"])
+    number(native["pitchDegrees"])?.let { result["pitchDegrees"] = it }
     (image?.get("uri") as? String)?.let { result["temporaryImagePath"] = it }
     image?.get("width")?.let { result["imageWidth"] = it }
     image?.get("height")?.let { result["imageHeight"] = it }
@@ -90,15 +91,17 @@ object PerceptionContract {
     val heading = direction(asMap(native["direction"]))
     val distance = number(native["distanceMeters"])
     val calibratedSteps = stepCount(obstacle)
+    val high = (number(asMap(native["direction"])?.get("pitchDegrees")) ?: 0.0) > 18
+    val label = if (high) "Obstacle high in view" else "Obstacle"
     val measurement = when {
-      calibratedSteps != null -> "about ${calibratedSteps.roundToInt()} calibrated steps"
+      calibratedSteps != null -> if (calibratedSteps.roundToInt() <= 1) "about one step" else "about ${calibratedSteps.roundToInt()} steps"
       distance != null -> "about ${String.format("%.1f", max(0.1, distance))} metres"
       else -> "distance unavailable"
     }
     return mapOf(
-      "id" to "${native["snapshotId"] as? String ?: UUID.randomUUID().toString()}-${native["sector"] as? String ?: "obstacle"}",
-      "kind" to "obstacle", "severity" to (if (native["severity"] == "critical") "urgent" else "caution"),
-      "message" to "Obstacle ${heading.replace('-', ' ')}, $measurement.",
+      "id" to "depth-${native["sector"] as? String ?: "obstacle"}",
+      "kind" to (if (high) "elevated" else "obstacle"), "severity" to (if (native["severity"] == "critical") "urgent" else "caution"),
+      "message" to "$label ${heading.replace('-', ' ')}, $measurement.",
       "observedAt" to (number(native["timestampMs"]) ?: System.currentTimeMillis().toDouble()),
       "distanceMeters" to distance, "direction" to heading
     )

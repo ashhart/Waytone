@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { GuidanceSettings } from './guidance/types'
 const key = 'guide.settings.v1'
 
@@ -17,6 +17,12 @@ export const defaultSettings: GuidanceSettings = {
   urgentHaptics: true,
   speakerFallback: true,
   continuousListening: true,
+  highContrast: false,
+  largeControls: false,
+  cameraGuidance: true,
+  magnifier: false,
+  magnification: 1,
+  outlines: false,
 }
 
 function validSettings(value: unknown): GuidanceSettings {
@@ -29,6 +35,12 @@ function validSettings(value: unknown): GuidanceSettings {
     urgentHaptics: stored.urgentHaptics !== false,
     speakerFallback: stored.speakerFallback !== false,
     continuousListening: stored.continuousListening !== false,
+    highContrast: stored.highContrast === true,
+    largeControls: stored.largeControls === true,
+    cameraGuidance: stored.cameraGuidance !== false,
+    magnifier: stored.magnifier === true,
+    magnification: stored.magnification === 2 || stored.magnification === 4 ? stored.magnification : 1,
+    outlines: stored.outlines === true,
   }
 }
 
@@ -49,11 +61,14 @@ export async function storeSettings(settings: GuidanceSettings): Promise<void> {
 export function useSettings(): SettingsStore {
   const [settings, setSettings] = useState(defaultSettings)
   const [ready, setReady] = useState(false)
+  const current = useRef(defaultSettings)
+  const pending = useRef(Promise.resolve())
 
   useEffect(() => {
     let mounted = true
-    void readSettings().then((stored) => {
+    void readSettings().catch(() => defaultSettings).then((stored) => {
       if (!mounted) return
+      current.current = stored
       setSettings(stored)
       setReady(true)
     })
@@ -61,9 +76,11 @@ export function useSettings(): SettingsStore {
   }, [])
 
   async function update(patch: Partial<GuidanceSettings>) {
-    const next = validSettings({ ...settings, ...patch })
+    const next = validSettings({ ...current.current, ...patch })
+    current.current = next
     setSettings(next)
-    await storeSettings(next)
+    pending.current = pending.current.catch(() => {}).then(() => storeSettings(next))
+    await pending.current
   }
 
   return { settings, ready, update }

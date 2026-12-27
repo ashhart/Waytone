@@ -3,6 +3,13 @@ import { View } from 'react-native'
 
 const symbols = {
   settings: ['gearshape', 'settings'],
+  magnify: ['plus.magnifyingglass', 'zoom_in'],
+  close: ['xmark', 'close'],
+  practice: ['graduationcap', 'school'],
+  contrast: ['circle.lefthalf.filled', 'contrast'],
+  size: ['textformat.size', 'format_size'],
+  edges: ['viewfinder', 'filter_center_focus'],
+  camera: ['camera', 'camera_alt'],
   back: ['chevron.left', 'arrow_back_ios_new'],
   expand: ['chevron.down', 'expand_more'],
   collapse: ['chevron.up', 'keyboard_arrow_up'],

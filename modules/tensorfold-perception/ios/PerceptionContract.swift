@@ -92,6 +92,7 @@ enum PerceptionContract {
       "validDepthFraction": validDepthFraction, "cameraOrientation": "camera-forward",
       "objects": objects, "freeSeats": freeSeats, "recognizedText": recognizedText, "notes": notes
     ]
+    if let pitch = native["pitchDegrees"] as? Double { result["pitchDegrees"] = pitch }
     if trackingReady, depthState == "ready", let distance = native["centerDepthMeters"] as? Double,
        distance.isFinite, distance > 0 {
       result["centerDepthMeters"] = distance
@@ -115,10 +116,13 @@ enum PerceptionContract {
     }
     else if let distance { measurement = "about \(String(format: "%.1f", max(0.1, distance))) metres" }
     else { measurement = "distance unavailable" }
+    let pitch = (native["direction"] as? [String: Any])?["pitchDegrees"] as? Double ?? 0
+    let high = pitch > 18
+    let label = high ? "Obstacle high in view" : "Obstacle"
     var result: [String: Any] = [
       "id": "depth-\(native["sector"] as? String ?? "obstacle")",
-      "kind": "obstacle", "severity": native["severity"] as? String == "critical" ? "urgent" : "caution",
-      "message": "Obstacle \(heading.replacingOccurrences(of: "-", with: " ")), \(measurement).",
+      "kind": high ? "elevated" : "obstacle", "severity": native["severity"] as? String == "critical" ? "urgent" : "caution",
+      "message": "\(label) \(heading.replacingOccurrences(of: "-", with: " ")), \(measurement).",
       "observedAt": native["timestampMs"] as? Double ?? Date().timeIntervalSince1970 * 1000,
       "direction": heading
     ]
