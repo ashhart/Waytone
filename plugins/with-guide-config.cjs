@@ -9,7 +9,7 @@ module.exports = function withGuideConfig(config) {
     const template = delegate.contents.split(marker)[0]
     const initialWindow = /    window = UIWindow\(frame: UIScreen\.main\.bounds\)[\s\S]*?launchOptions: launchOptions\)/
     if (!template.includes('var initialOptions:') && !initialWindow.test(template)) {
-      throw new Error('Could not find Expo’s window setup for Sonar.')
+      throw new Error('Could not find Expo’s window setup for Waytone.')
     }
     const source = template
       .replace(initialWindow, '    initialOptions = launchOptions')

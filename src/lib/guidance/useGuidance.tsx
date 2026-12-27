@@ -184,7 +184,7 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
       }
       await activateKeepAwakeAsync('guidance')
       if (capabilities.depth) updateState('active', '')
-      else updateState('degraded', 'Depth is unavailable. Sonar can’t estimate distances or steps.')
+      else updateState('degraded', 'Depth is unavailable. Waytone can’t estimate distances or steps.')
       await speak(capabilities.depth ? 'Guidance started.' : 'Guidance started without depth measurements.')
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Guidance could not start.'

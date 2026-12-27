@@ -3,7 +3,7 @@ Pod::Spec.new do |s|
   s.version = '1.0.0'
   s.summary = 'On-device TensorFold generation and verified model installation'
   s.license = 'UNLICENSED'
-  s.author = 'Sonar'
+  s.author = 'Waytone'
   s.homepage = 'https://example.com'
   s.source = { git: '' }
   s.platform = :ios, '15.1'

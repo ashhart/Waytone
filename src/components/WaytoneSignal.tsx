@@ -5,7 +5,7 @@ import { useColors } from './ui'
 
 type SignalMode = 'welcome' | 'idle' | 'listening' | 'processing' | 'speaking' | 'paused' | 'unavailable'
 
-export const SonarSignal = memo(function SonarSignal({ size, mode }: { size: number; mode: SignalMode }) {
+export const WaytoneSignal = memo(function WaytoneSignal({ size, mode }: { size: number; mode: SignalMode }) {
   const colors = useColors()
   const rotation = useRef(new Animated.Value(0)).current
   const [reduceMotion, setReduceMotion] = useState(true)
@@ -37,7 +37,7 @@ export const SonarSignal = memo(function SonarSignal({ size, mode }: { size: num
   return (
     <View pointerEvents="none" aria-hidden importantForAccessibility="no-hide-descendants"
       style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-      <Animated.Image source={require('../../assets/sonar-wave.png')} accessible={false} fadeDuration={0}
+      <Animated.Image source={require('../../assets/waytone-wave.png')} accessible={false} fadeDuration={0}
         style={{
           position: 'absolute', width: size, height: size, opacity: inactive ? 0.48 : 1,
           transform: [{ rotate: rotation.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }],

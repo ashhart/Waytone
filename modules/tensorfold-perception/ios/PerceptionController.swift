@@ -35,7 +35,7 @@ final class PerceptionController: NSObject, ARSessionDelegate {
     let depth = ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
     let mesh = ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification)
     var limitations: [String] = []
-    if !ARWorldTrackingConfiguration.isSupported { limitations.append("This device doesn’t support the camera tracking Sonar needs.") }
+    if !ARWorldTrackingConfiguration.isSupported { limitations.append("This device doesn’t support the camera tracking Waytone needs.") }
     if !depth { limitations.append("Scene-depth proximity requires a device with ARKit scene-depth support, typically LiDAR.") }
     if !mesh { limitations.append("Seat and surface classification requires ARKit mesh classification.") }
     let permission = cameraPermission()
@@ -59,7 +59,7 @@ final class PerceptionController: NSObject, ARSessionDelegate {
     catch let error as PerceptionError { completion(.failure(error)); return }
     catch { completion(.failure(PerceptionError("E_OPTIONS", "The perception settings are invalid."))); return }
     guard ARWorldTrackingConfiguration.isSupported else {
-      completion(.failure(PerceptionError("E_AR_UNSUPPORTED", "This device doesn’t support the camera tracking Sonar needs."))); return
+      completion(.failure(PerceptionError("E_AR_UNSUPPORTED", "This device doesn’t support the camera tracking Waytone needs."))); return
     }
     let begin = { [weak self] in
       guard let self else { return }

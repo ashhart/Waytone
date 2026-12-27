@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AccessibilityInfo, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import { router, useIsFocused } from 'expo-router'
 import { Body, Button, Heading, NavigationButton, Screen, useColors } from '../components/ui'
-import { SonarSignal } from '../components/SonarSignal'
+import { WaytoneSignal } from '../components/WaytoneSignal'
 import { Symbol } from '../components/Symbol'
 import { useGuidance } from '../lib/guidance/useGuidance'
 import type { GuidanceController } from '../lib/guidance/types'
@@ -10,15 +10,15 @@ import type { GuidanceController } from '../lib/guidance/types'
 const questions = [
   {
     label: 'What’s ahead?', icon: 'ahead', question: 'What is ahead?',
-    help: 'Point the camera ahead. Sonar describes nearby objects and estimates their distance when depth is available.',
+    help: 'Point the camera ahead. Waytone describes nearby objects and estimates their distance when depth is available.',
   },
   {
     label: 'Find a seat', icon: 'seat', question: 'Find a free seat',
-    help: 'Point toward the seating area. Sonar can describe a seat that looks empty. Check before sitting down.',
+    help: 'Point toward the seating area. Waytone can describe a seat that looks empty. Check before sitting down.',
   },
   {
     label: 'Read text', icon: 'text', question: 'Read this',
-    help: 'Hold the camera steady and face the text directly. Sonar reads the words it can recognise aloud.',
+    help: 'Hold the camera steady and face the text directly. Waytone reads the words it can recognise aloud.',
   },
 ] as const
 
@@ -59,12 +59,12 @@ function WebGuide() {
   const { height } = useWindowDimensions()
   return (
     <Screen header={<>
-      <Heading>Sonar</Heading>
+      <Heading>Waytone</Heading>
       <NavigationButton label="Settings" icon="settings" onPress={() => router.push('/settings')} />
     </>} footer={<Button secondary label="Back to setup" onPress={() => router.replace('/setup')} />}>
       <View style={styles.status}>
-        <SonarSignal size={Math.min(236, height * 0.23)} mode="welcome" />
-        <Heading center>Explore Sonar</Heading>
+        <WaytoneSignal size={Math.min(236, height * 0.23)} mode="welcome" />
+        <Heading center>Explore Waytone</Heading>
         <Body center muted>Camera and voice guidance run on iOS and Android. Choose a shortcut to learn how it works.</Body>
       </View>
       <QuickQuestions selected={selected} ask={setSelected} />
@@ -94,8 +94,8 @@ function Answer({ guide }: { guide: GuidanceController }) {
 }
 
 function guideTitle(guide: GuidanceController) {
-  if (guide.state === 'error') return 'Can’t start Sonar'
-  if (guide.state === 'idle' || guide.state === 'starting') return 'Starting Sonar'
+  if (guide.state === 'error') return 'Can’t start Waytone'
+  if (guide.state === 'idle' || guide.state === 'starting') return 'Starting Waytone'
   if (guide.state === 'paused') return 'Paused'
   if (guide.processing) return 'Looking now'
   if (guide.speaking) return 'Speaking'
@@ -138,7 +138,7 @@ function PhoneGuide() {
     const previous = lastAnnouncement.current
     const messages = []
     if (limited && !previous.limited) messages.push('Camera tracking or depth measurements are limited.')
-    if (listening && !previous.listening) messages.push('Sonar is listening.')
+    if (listening && !previous.listening) messages.push('Waytone is listening.')
 
     // Silent recognizer restarts belong to the same hands-free turn.
     lastAnnouncement.current = { limited, listening: active && (listening || previous.listening) }
@@ -156,7 +156,7 @@ function PhoneGuide() {
 
   const header = (
     <>
-      <Heading>Sonar</Heading>
+      <Heading>Waytone</Heading>
       <NavigationButton label="Settings" icon="settings" onPress={() => router.push('/settings')} />
     </>
   )
@@ -164,7 +164,7 @@ function PhoneGuide() {
   const controls = (
     <>
       <Button
-        label={unavailable ? 'Try again' : starting ? 'Starting Sonar' : active ? 'Pause Sonar' : 'Start Sonar'}
+        label={unavailable ? 'Try again' : starting ? 'Starting Waytone' : active ? 'Pause Waytone' : 'Start Waytone'}
         icon={unavailable ? 'repeat' : active ? 'pause' : 'start'} busy={starting}
         hint={active ? 'Stops the camera and microphone' : 'Starts camera and voice guidance'}
         onPress={() => void (active ? guide.stop() : guide.start())}
@@ -191,7 +191,7 @@ function PhoneGuide() {
   return (
     <Screen header={header} footer={controls}>
       <View style={[styles.status, { gap: compact ? 8 : 12 }]}>
-        {fontScale < 1.7 && <SonarSignal mode={signalMode()} size={size} />}
+        {fontScale < 1.7 && <WaytoneSignal mode={signalMode()} size={size} />}
         <Heading center>{guideTitle(guide)}</Heading>
         {limited && (
           <View style={styles.statusLine} accessible>

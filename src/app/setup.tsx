@@ -4,7 +4,7 @@ import { router } from 'expo-router'
 import { useAppSettings } from '../lib/SettingsContext'
 import { useGuidance } from '../lib/guidance/useGuidance'
 import { Body, Button, Heading, Screen, useColors } from '../components/ui'
-import { SonarSignal } from '../components/SonarSignal'
+import { WaytoneSignal } from '../components/WaytoneSignal'
 import { Symbol, type SymbolName } from '../components/Symbol'
 import * as Voice from '../../modules/tensorfold-voice/src'
 
@@ -30,12 +30,12 @@ export default function Setup() {
   const compact = height / fontScale < 740
   const shortScreen = height < 700 && fontScale < 1.3
   const listening = settings.continuousListening
-    ? 'Sonar listens after each answer.'
+    ? 'Waytone listens after each answer.'
     : 'Tap Ask by voice to speak.'
 
   useEffect(() => {
     if (Platform.OS === 'web') return
-    void Voice.speak(`Welcome to Sonar. Point your camera and ask what’s nearby. Keep using your usual mobility aid. ${listening} Pause stops the camera and microphone. Choose Start Sonar when you’re ready.`, {
+    void Voice.speak(`Welcome to Waytone. Point your camera and ask what’s nearby. Keep using your usual mobility aid. ${listening} Pause stops the camera and microphone. Choose Start Waytone when you’re ready.`, {
       rate: settings.speechRate, priority: 'answer', interrupt: true, speakerFallback: settings.speakerFallback,
     }).catch(() => setSpeechUnavailable(true))
     return () => { void Voice.stopSpeaking().catch(() => {}) }
@@ -50,11 +50,11 @@ export default function Setup() {
   }
 
   return (
-    <Screen footer={<Button label="Start Sonar" hint="Opens camera and voice guidance" onPress={() => void finish()} />}>
+    <Screen footer={<Button label="Start Waytone" hint="Opens camera and voice guidance" onPress={() => void finish()} />}>
       <View style={[styles.welcome, { gap: compact ? 18 : 34 }]}>
         <View style={{ alignItems: 'center', justifyContent: 'center', flexDirection: shortScreen ? 'row' : 'column', gap: 14 }}>
-          {fontScale < 1.6 && <SonarSignal mode="welcome" size={shortScreen ? 56 : compact ? 112 : Math.min(218, height * 0.225)} />}
-          <Heading center>{shortScreen ? 'Sonar' : 'Welcome to Sonar'}</Heading>
+          {fontScale < 1.6 && <WaytoneSignal mode="welcome" size={shortScreen ? 56 : compact ? 112 : Math.min(218, height * 0.225)} />}
+          <Heading center>{shortScreen ? 'Waytone' : 'Welcome to Waytone'}</Heading>
         </View>
         <View style={{ gap: compact ? 18 : 24 }}>
           <Feature icon="scan" title="Point your camera"
@@ -62,11 +62,11 @@ export default function Setup() {
           <Feature icon="voice" title={settings.continuousListening ? 'Speak hands-free' : 'Ask by voice'}
             detail={`${listening} Pause stops the camera and mic.`} />
           <Feature icon="privacy" title="Private by design"
-            detail="Sonar processes images and speech on your device." />
+            detail="Waytone processes images and speech on your device." />
           {speechUnavailable && <Body center muted>Spoken setup is unavailable. You can continue with VoiceOver or TalkBack.</Body>}
         </View>
       </View>
-      <Body center muted small>Keep using your usual mobility aid. Sonar can miss hazards and can’t tell you when to cross.</Body>
+      <Body center muted small>Keep using your usual mobility aid. Waytone can miss hazards and can’t tell you when to cross.</Body>
     </Screen>
   )
 }

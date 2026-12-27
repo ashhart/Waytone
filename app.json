@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "Sonar",
-    "slug": "sonar",
-    "scheme": "sonar",
+    "name": "Waytone",
+    "slug": "waytone",
+    "scheme": "waytone",
     "version": "0.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -11,11 +11,14 @@
       "supportsTablet": true,
       "bundleIdentifier": "dev.tensorfold.sonar",
       "infoPlist": {
+        "CFBundleURLTypes": [
+          { "CFBundleURLSchemes": ["waytone", "sonar", "dev.tensorfold.sonar"] }
+        ],
         "UIApplicationSceneManifest": {
           "UIApplicationSupportsMultipleScenes": false,
           "UISceneConfigurations": {
             "UIWindowSceneSessionRoleApplication": [
-              { "UISceneConfigurationName": "Sonar", "UISceneDelegateClassName": "SonarSceneDelegate" }
+              { "UISceneConfigurationName": "Waytone", "UISceneDelegateClassName": "SonarSceneDelegate" }
             ]
           }
         },
@@ -27,6 +30,13 @@
     },
     "android": {
       "package": "dev.tensorfold.sonar",
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "category": ["DEFAULT", "BROWSABLE"],
+          "data": { "scheme": "sonar" }
+        }
+      ],
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",

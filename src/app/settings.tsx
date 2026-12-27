@@ -144,7 +144,7 @@ function HapticPractice() {
   if (Platform.OS === 'web') return <Body small muted>Try the vibration patterns on your phone.</Body>
   return (
     <View style={styles.detail}>
-      <Body small muted>Practice while stationary. Sonar also speaks each direction.</Body>
+      <Body small muted>Practice while stationary. Waytone also speaks each direction.</Body>
       <View style={styles.directions}>
         {directions.map(([direction, icon]) => (
           <View key={direction} style={{ flexGrow: 1, flexBasis: '45%' }}>
@@ -178,12 +178,12 @@ export default function Settings() {
   }
 
   const audioNote = settings.continuousListening
-    ? 'Sonar listens for your next question after each answer.'
+    ? 'Waytone listens for your next question after each answer.'
     : 'Tap Ask by voice each time you want to speak.'
 
   return (
     <Screen grouped header={<>
-      <NavigationButton icon="back" label="Back to Sonar" onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
+      <NavigationButton icon="back" label="Back to Waytone" onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
       <Heading small center>Settings</Heading>
       <View style={{ width: 46 }} />
     </>}>
@@ -193,7 +193,7 @@ export default function Settings() {
           <Option label="Automatic" selected={settings.speakerFallback} onPress={() => void update({ speakerFallback: true })} />
           <Option label="Headphones only" selected={!settings.speakerFallback} onPress={() => void update({ speakerFallback: false })} />
           <Body small muted>{settings.speakerFallback
-            ? 'Sonar uses connected headphones or the phone speaker.'
+            ? 'Waytone uses connected headphones or the phone speaker.'
             : 'Guidance pauses if your headphones disconnect.'}</Body>
           {guide.voice?.route === 'headphones' && <Body small>Headphones connected</Body>}
           {guide.voice?.route === 'speaker' && <Body small>Using the phone speaker</Body>}
@@ -223,7 +223,7 @@ export default function Settings() {
             <Option key={length} label={`${length.toFixed(2)} m`} selected={settings.stepLengthMeters === length}
               onPress={() => void update({ stepLengthMeters: length })} />
           ))}
-          <Body small muted>Sonar uses your step length to estimate how many steps away an object is.</Body>
+          <Body small muted>Waytone uses your step length to estimate how many steps away an object is.</Body>
         </Row>
         <Row label="Warning haptics" icon="warning" tint="#bf5911" checked={settings.urgentHaptics}
           onPress={() => void update({ urgentHaptics: !settings.urgentHaptics })} />
@@ -232,9 +232,9 @@ export default function Settings() {
         </Row>
       </Section>
 
-      <Section title="About Sonar">
+      <Section title="About Waytone">
         <Row first label="On-device models" icon="models" tint="#1768d8" {...disclosure('models')}>
-          <Body small muted>Download once to use offline. Installed models load when Sonar opens. Depth alerts work independently.</Body>
+          <Body small muted>Download once to use offline. Installed models load when Waytone opens. Depth alerts work independently.</Body>
           <Model title="SmolVLM2-500M" name="visual model" description="Names objects in a single camera image when you ask a question."
             status={guide.visionStatus} capabilities={guide.vision}
             install={guide.installVisionModel} cancel={guide.cancelVisionInstall} load={guide.loadVisionModel} unload={guide.unloadVisionModel} />
@@ -243,8 +243,8 @@ export default function Settings() {
             install={guide.installModel} cancel={guide.cancelModelInstall} load={guide.loadModel} unload={guide.unloadModel} />
         </Row>
         <Row label="Privacy and limits" icon="privacy" tint="#15835e" {...disclosure('privacy')}>
-          <Body small muted>Images and voice stay on your device. Sonar releases the captured frame after each visual question.</Body>
-          <Body small muted>Keep using your usual mobility aid. Sonar can miss hazards and can’t tell you when to cross.</Body>
+          <Body small muted>Images and voice stay on your device. Waytone releases the captured frame after each visual question.</Body>
+          <Body small muted>Keep using your usual mobility aid. Waytone can miss hazards and can’t tell you when to cross.</Body>
         </Row>
         <Row label="Repeat spoken setup" icon="setup" tint="#586477" onPress={() => void repeatSetup()} />
       </Section>

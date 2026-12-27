@@ -1,4 +1,4 @@
-# Sonar
+# Waytone
 
 A standalone React Native application for eyes-free, on-device spatial assistance. TensorFold is the embedded language-inference engine, not a desktop server or a cloud fallback.
 
@@ -31,9 +31,9 @@ Unsupported hardware or missing offline assets returns an explicit unavailable s
 
 ## Models
 
-In Settings, open On-device models and download the visual model first. Sonar verifies each download, loads it and restores installed models on subsequent launches. Unload releases memory until the next launch. Text reading and depth measurements work independently of both models.
+In Settings, open On-device models and download the visual model first. Waytone verifies each download, loads it and restores installed models on subsequent launches. Unload releases memory until the next launch. Text reading and depth measurements work independently of both models.
 
-On an iPhone or iPad with supported scene depth, wait for LiDAR to show Measuring in Settings. Aim at a stationary surface and say or tap “How far ahead?” to measure the centre of the camera view. Sonar withholds the measurement if tracking, freshness or depth confidence is insufficient.
+On an iPhone or iPad with supported scene depth, wait for LiDAR to show Measuring in Settings. Aim at a stationary surface and say or tap “How far ahead?” to measure the centre of the camera view. Waytone withholds the measurement if tracking, freshness or depth confidence is insufficient.
 
 - **TensorFold:** Qwen3.5-2B language inference for open scene questions. Installation uses pinned artifacts, checksums, atomic installation, explicit loading, and cancellation.
 - **Vision:** `litert-community/SmolVLM2-500M`, revision `8dbba113efdeca80107357d76ab00fc0c71048fd`, Apache-2.0, approximately 363 MB. Model output is limited to validated line-based object/seat labels and one conversation per frozen image.
