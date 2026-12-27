@@ -35,6 +35,7 @@ export interface SceneSnapshot {
   trackingReady: boolean
   depthState: DepthState
   validDepthFraction: number
+  centerDepthMeters?: number
   cameraOrientation: 'calibrated-forward' | 'camera-forward' | 'unknown'
   objects: SceneObject[]
   freeSeats: SeatCandidate[]
@@ -89,6 +90,8 @@ export interface GuidanceController {
   lastAnswer: string
   lastTranscript: string
   snapshot?: SceneSnapshot
+  depthSupported?: boolean
+  liveDepth: boolean
   engine?: EngineCapabilities
   engineStatus: EngineStatus
   vision?: EngineCapabilities

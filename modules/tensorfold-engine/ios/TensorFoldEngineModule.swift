@@ -124,7 +124,15 @@ public final class TensorFoldEngineModule: Module {
     }
 
     private func installation() -> [String: Any]? {
-        UserDefaults.standard.dictionary(forKey: defaultsKey)
+        guard var stored = UserDefaults.standard.dictionary(forKey: defaultsKey),
+              let model = stored["modelId"] as? String, let revision = stored["revision"] as? String,
+              let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        else { return nil }
+        // An iOS update can relocate the sandbox without changing the installed model.
+        let folder = support.appendingPathComponent("TensorFoldModels").appendingPathComponent(model).appendingPathComponent(revision)
+        guard FileManager.default.fileExists(atPath: folder.appendingPathComponent("model.safetensors").path) else { return nil }
+        stored["directory"] = folder.path
+        return stored
     }
 
     private func status(
@@ -317,7 +325,8 @@ public final class TensorFoldEngineModule: Module {
             promise.reject("E_TF_BUSY", "This phone engine admits one generation at a time.")
             return
         }
-        let formatted = "<|im_start|>system\n\(system)<|im_end|>\n<|im_start|>user\n\(prompt)<|im_end|>\n<|im_start|>assistant\n"
+        // Use the checkpoint's non-thinking chat template for short, structured answers.
+        let formatted = "<|im_start|>system\n\(system)<|im_end|>\n<|im_start|>user\n\(prompt)<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
         guard formatted.utf8.count <= 256 * 1024 else {
             promise.reject("E_TF_REQUEST", "Prompt and system text exceed 256 KiB.")
             return

@@ -1,8 +1,10 @@
 import ARKit
 import Foundation
+import ImageIO
 import simd
 
 struct PerceptionSettings {
+  var orientation: CGImagePropertyOrientation = .right
   var stepLength: Double?
   var warningDistance = 2.5
   var criticalDistance = 0.9
@@ -46,7 +48,8 @@ enum Geometry {
 
   static func timestamp(_ captureSeconds: Double) -> Double {
     let uptime = ProcessInfo.processInfo.systemUptime
-    return (Date.timeIntervalSinceReferenceDate - uptime + captureSeconds) * 1000
+    // ARFrame uses uptime. The bridge, speech gate and Date.now() use Unix milliseconds.
+    return (Date().timeIntervalSince1970 - uptime + captureSeconds) * 1000
   }
 
   static func steps(_ distance: Double, settings: PerceptionSettings) -> [String: Any]? {
@@ -54,7 +57,15 @@ enum Geometry {
     return ["calibrated": true, "stepLengthMeters": length, "count": distance / length]
   }
 
-  static func direction(x: Double, y: Double, z: Double) -> [String: Any] {
+  static func direction(x sensorX: Double, y sensorY: Double, z: Double, orientation: CGImagePropertyOrientation) -> [String: Any] {
+    // Sensor pixels run right and down. Rotate the ray into the upright image sent to the model.
+    let (x, y): (Double, Double)
+    switch orientation {
+    case .right: (x, y) = (-sensorY, sensorX)
+    case .left: (x, y) = (sensorY, -sensorX)
+    case .down: (x, y) = (-sensorX, -sensorY)
+    default: (x, y) = (sensorX, sensorY)
+    }
     let yaw = atan2(x, max(z, 0.0001)) * 180 / Double.pi
     let pitch = atan2(-y, max(z, 0.0001)) * 180 / Double.pi
     var bearing = "ahead"
@@ -72,10 +83,10 @@ enum Geometry {
     return ["bearing": bearing, "clockSector": clock == 0 ? 12 : clock, "yawDegrees": yaw, "pitchDegrees": pitch]
   }
 
-  static func direction(normalizedX: Double, normalizedY: Double, distance: Double, intrinsics: simd_float3x3, imageWidth: Int, imageHeight: Int) -> [String: Any] {
+  static func direction(normalizedX: Double, normalizedY: Double, distance: Double, intrinsics: simd_float3x3, imageWidth: Int, imageHeight: Int, orientation: CGImagePropertyOrientation) -> [String: Any] {
     let x = (Double(normalizedX) * Double(imageWidth) - Double(intrinsics[2, 0])) / Double(intrinsics[0, 0]) * distance
     let y = (Double(normalizedY) * Double(imageHeight) - Double(intrinsics[2, 1])) / Double(intrinsics[1, 1]) * distance
-    return direction(x: x, y: y, z: distance)
+    return direction(x: x, y: y, z: distance, orientation: orientation)
   }
 
   static func analyze(depth: ARDepthData?, camera: ARCamera, timestampMs: Double, settings: PerceptionSettings) -> (obstacles: [[String: Any]], confidence: Double, valid: Bool, aligned: Bool) {
@@ -87,13 +98,14 @@ enum Geometry {
     guard abs(expectedAspect - actualAspect) / expectedAspect < 0.08 else { return ([], 0, false, false) }
     CVPixelBufferLockBaseAddress(depth.depthMap, .readOnly)
     defer { CVPixelBufferUnlockBaseAddress(depth.depthMap, .readOnly) }
-    let hasConfidence = depth.confidenceMap != nil
-    if hasConfidence { CVPixelBufferLockBaseAddress(depth.confidenceMap!, .readOnly) }
-    defer { if hasConfidence { CVPixelBufferUnlockBaseAddress(depth.confidenceMap!, .readOnly) } }
+    guard let map = depth.confidenceMap, CVPixelBufferGetWidth(map) == width,
+      CVPixelBufferGetHeight(map) == height else { return ([], 0, false, true) }
+    CVPixelBufferLockBaseAddress(map, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(map, .readOnly) }
     guard let base = CVPixelBufferGetBaseAddress(depth.depthMap)?.assumingMemoryBound(to: Float.self) else { return ([], 0, false, true) }
     let rowStride = CVPixelBufferGetBytesPerRow(depth.depthMap) / MemoryLayout<Float>.size
-    let confidenceBase = depth.confidenceMap.flatMap { CVPixelBufferGetBaseAddress($0) }?.assumingMemoryBound(to: UInt8.self)
-    let confidenceStride = depth.confidenceMap.map { CVPixelBufferGetBytesPerRow($0) } ?? 0
+    guard let confidenceBase = CVPixelBufferGetBaseAddress(map)?.assumingMemoryBound(to: UInt8.self) else { return ([], 0, false, true) }
+    let confidenceStride = CVPixelBufferGetBytesPerRow(map)
     var obstacles: [[String: Any]] = []
     var totalSamples = 0
     var totalValid = 0
@@ -102,19 +114,23 @@ enum Geometry {
     samples.reserveCapacity((width / columns + 1) * (height / rows + 1))
     for row in 0..<rows {
       for column in 0..<columns {
-        let x0 = column * width / columns
-        let x1 = (column + 1) * width / columns
-        let y0 = row * height / rows
-        let y1 = (row + 1) * height / rows
+        // Keep the five columns horizontal on the display, including in portrait.
+        let rect = CGRect(x: Double(column) / Double(columns), y: Double(rows - row - 1) / Double(rows),
+                          width: 1 / Double(columns), height: 1 / Double(rows))
+        let bounds = PerceptionVision.sensorBounds(rect, orientation: settings.orientation)
+        let x0 = Int((bounds["x"]! * Double(width)).rounded())
+        let x1 = Int(((bounds["x"]! + bounds["width"]!) * Double(width)).rounded())
+        let y0 = Int((bounds["y"]! * Double(height)).rounded())
+        let y1 = Int(((bounds["y"]! + bounds["height"]!) * Double(height)).rounded())
         samples.removeAll(keepingCapacity: true)
         var sectorConfidence = 0.0
         for y in y0..<y1 {
           for x in x0..<x1 {
             let pixel = base[y * rowStride + x]
-            let confidence = confidenceBase.map { Int($0[y * confidenceStride + x]) }
-            guard pixel.isFinite, pixel >= 0.15, pixel <= 20, confidence == nil || confidence! >= 1 else { continue }
+            let confidence = confidenceBase[y * confidenceStride + x]
+            guard pixel.isFinite, pixel >= 0.15, pixel <= 20, confidence >= 1 else { continue }
             samples.append(Double(pixel))
-            let measuredConfidence = confidence.map { Double($0) / 2 } ?? 0
+            let measuredConfidence = Double(confidence) / 2
             sectorConfidence += measuredConfidence
             confidenceSum += measuredConfidence
           }
@@ -128,8 +144,8 @@ enum Geometry {
         let median = samples[samples.count / 2]
         let high = samples[min(samples.count - 1, Int(Double(samples.count - 1) * 0.9))]
         let meanConfidence = sectorConfidence / Double(samples.count)
-        let nx = Double(column) / Double(columns) + 0.5 / Double(columns)
-        let ny = Double(row) / Double(rows) + 0.5 / Double(rows)
+        let nx = Double(x0 + x1) / (2 * Double(width))
+        let ny = Double(y0 + y1) / (2 * Double(height))
         let point = pointAt(nx: nx, ny: ny, z: nearest, intrinsics: camera.intrinsics, resolution: camera.imageResolution)
         var obstacle: [String: Any] = [
           "sector": sectorName(row: row, column: column),
@@ -139,8 +155,8 @@ enum Geometry {
           "validPixelFraction": Double(samples.count) / Double((x1 - x0) * (y1 - y0)),
           "meanConfidence": meanConfidence,
           "nearestPoint": ["x": point.x, "y": point.y, "z": point.z],
-          "bounds": ["x": Double(column) / Double(columns), "y": Double(row) / Double(rows), "width": 1.0 / Double(columns), "height": 1.0 / Double(rows)],
-          "direction": direction(x: Double(point.x), y: Double(point.y), z: Double(point.z))
+          "bounds": bounds,
+          "direction": direction(x: point.x, y: point.y, z: point.z, orientation: settings.orientation)
         ]
         if let steps = steps(nearest, settings: settings) { obstacle["steps"] = steps }
         obstacles.append(obstacle)
@@ -148,7 +164,7 @@ enum Geometry {
     }
     let validity = totalSamples > 0 ? Double(totalValid) / Double(totalSamples) : 0
     let meanConfidence = totalValid > 0 ? confidenceSum / Double(totalValid) : 0
-    return (obstacles, validity * meanConfidence, totalValid >= 20, true)
+    return (obstacles, validity * meanConfidence, totalValid >= 20 && !obstacles.isEmpty, true)
   }
 
   static func pointAt(nx: Double, ny: Double, z: Double, intrinsics: simd_float3x3, resolution: CGSize) -> SIMD3<Double> {
@@ -157,19 +173,20 @@ enum Geometry {
     return SIMD3(x, y, z)
   }
 
-  static func measure(depth: ARDepthData?, bounds: [String: Double], intrinsics: simd_float3x3, resolution: CGSize, settings: PerceptionSettings) -> (distance: Double, direction: [String: Any], confidence: Double)? {
+  static func measure(depth: ARDepthData?, bounds: [String: Double], intrinsics: simd_float3x3, resolution: CGSize, settings: PerceptionSettings) -> (distance: Double, direction: [String: Any], confidence: Double, coverage: Double)? {
     guard let depth else { return nil }
     let width = CVPixelBufferGetWidth(depth.depthMap)
     let height = CVPixelBufferGetHeight(depth.depthMap)
     CVPixelBufferLockBaseAddress(depth.depthMap, .readOnly)
     defer { CVPixelBufferUnlockBaseAddress(depth.depthMap, .readOnly) }
-    let confidenceMap = depth.confidenceMap
-    if let confidenceMap { CVPixelBufferLockBaseAddress(confidenceMap, .readOnly) }
-    defer { if let confidenceMap { CVPixelBufferUnlockBaseAddress(confidenceMap, .readOnly) } }
+    guard let confidenceMap = depth.confidenceMap, CVPixelBufferGetWidth(confidenceMap) == width,
+      CVPixelBufferGetHeight(confidenceMap) == height else { return nil }
+    CVPixelBufferLockBaseAddress(confidenceMap, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(confidenceMap, .readOnly) }
     guard let base = CVPixelBufferGetBaseAddress(depth.depthMap)?.assumingMemoryBound(to: Float.self) else { return nil }
     let stride = CVPixelBufferGetBytesPerRow(depth.depthMap) / MemoryLayout<Float>.size
-    let confidence = confidenceMap.flatMap { CVPixelBufferGetBaseAddress($0) }?.assumingMemoryBound(to: UInt8.self)
-    let confidenceStride = confidenceMap.map { CVPixelBufferGetBytesPerRow($0) } ?? 0
+    guard let confidence = CVPixelBufferGetBaseAddress(confidenceMap)?.assumingMemoryBound(to: UInt8.self) else { return nil }
+    let confidenceStride = CVPixelBufferGetBytesPerRow(confidenceMap)
     let x0 = max(0, min(width - 1, Int(bounds["x"]! * Double(width))))
     let y0 = max(0, min(height - 1, Int(bounds["y"]! * Double(height))))
     let x1 = max(x0 + 1, min(width, Int((bounds["x"]! + bounds["width"]!) * Double(width))))
@@ -178,11 +195,11 @@ enum Geometry {
     var confidenceSum = 0.0
     for y in y0..<y1 {
       for x in x0..<x1 {
-        let c = confidence.map { Int($0[y * confidenceStride + x]) }
+        let c = confidence[y * confidenceStride + x]
         let value = Double(base[y * stride + x])
-        guard c == nil || c! >= 1, value >= 0.15, value <= 20, value.isFinite else { continue }
+        guard c >= 1, value >= 0.15, value <= 20, value.isFinite else { continue }
         values.append(value)
-        confidenceSum += c.map { Double($0) / 2 } ?? 0
+        confidenceSum += Double(c) / 2
       }
     }
     guard values.count >= 3 else { return nil }
@@ -191,7 +208,8 @@ enum Geometry {
     let nx = bounds["x"]! + bounds["width"]! / 2
     let ny = bounds["y"]! + bounds["height"]! / 2
     let point = pointAt(nx: nx, ny: ny, z: median, intrinsics: intrinsics, resolution: resolution)
-    return (median, direction(x: Double(point.x), y: Double(point.y), z: median), confidenceSum / Double(values.count))
+    let coverage = Double(values.count) / Double((x1 - x0) * (y1 - y0))
+    return (median, direction(x: point.x, y: point.y, z: median, orientation: settings.orientation), confidenceSum / Double(values.count), coverage)
   }
 
   static func nullable(_ value: Any?) -> Any { value ?? NSNull() }

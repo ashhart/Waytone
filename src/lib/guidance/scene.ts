@@ -20,15 +20,33 @@ export function objectPhrase(object: SceneObject): string {
   } else if (typeof object.distanceMeters === 'number' && Number.isFinite(object.distanceMeters) && object.distanceMeters > 0) {
     distance = `, about ${object.distanceMeters < 1 ? 'less than a metre' : `${Math.round(object.distanceMeters)} metres`}`
   }
+  if (object.direction === 'unknown' && object.evidence.includes('on-device-vlm')) {
+    return `I may be seeing ${/^[aeiou]/i.test(object.label) ? 'an' : 'a'} ${object.label}`
+  }
   const prefix = object.evidence.includes('on-device-vlm') ? 'Looks like ' : ''
   return `${prefix}${object.label} ${direction}${distance}`
 }
 
 export function sensorLimit(snapshot?: SceneSnapshot, allowFrozen = false): string | null {
   if (!snapshot) return 'No scene has been captured yet. Start guidance and point the camera around you.'
-  if (!allowFrozen && Date.now() - snapshot.observedAt > 3_000) return 'The latest scene is stale. Capture a fresh view before relying on a description.'
+  const age = Date.now() - snapshot.observedAt
+  if (!Number.isFinite(age) || age < -100 || snapshot.depthState === 'stale' || (!allowFrozen && age > 3_000)) {
+    return 'The latest scene is stale. Capture a fresh view before relying on a description.'
+  }
   if (!snapshot.trackingReady) return 'Camera tracking is not ready. Hold still briefly, then move the camera slowly.'
   return null
+}
+
+export function answerDistance(snapshot: SceneSnapshot): string {
+  const limit = sensorLimit(snapshot)
+  if (limit) return limit
+  const metres = snapshot.centerDepthMeters
+  if (snapshot.depthState !== 'ready' || Date.now() - snapshot.observedAt > 1_000 ||
+      !metres || !Number.isFinite(metres) || metres < 0.15 || metres > 20) {
+    return 'I can’t measure the centre of this view reliably.'
+  }
+  const rounded = Math.round(metres * 10) / 10
+  return `At the centre of the camera view, about ${rounded} ${rounded === 1 ? 'metre' : 'metres'}.`
 }
 
 export function answerAhead(snapshot?: SceneSnapshot, allowFrozen = false): string {
@@ -37,9 +55,14 @@ export function answerAhead(snapshot?: SceneSnapshot, allowFrozen = false): stri
   const objects = [...snapshot!.objects]
     .filter((object) => object.confidence >= 0.4 || object.evidence.includes('on-device-vlm'))
     .sort((left, right) => (left.distanceMeters ?? Infinity) - (right.distanceMeters ?? Infinity))
-    .slice(0, 3)
   if (objects.length === 0) return 'I cannot confidently name anything in this view. Move the camera slowly for another look.'
-  return objects.map(objectPhrase).join('. ') + '.'
+  // Keep the nearest measurement first, then make room for named objects among the depth sectors.
+  const nearest = objects[0]!
+  const other = objects.slice(1)
+  const ordered = [nearest, ...other.filter(item => item.label !== 'obstacle'), ...other.filter(item => item.label === 'obstacle')]
+  const distinct = ordered.filter((item, index) => ordered.findIndex(other =>
+    other.label === item.label && other.direction === item.direction) === index)
+  return distinct.slice(0, 3).map(objectPhrase).join('. ') + '.'
 }
 
 export function answerSeats(snapshot?: SceneSnapshot, allowFrozen = false): string {

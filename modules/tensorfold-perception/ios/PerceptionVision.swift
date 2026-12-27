@@ -19,15 +19,6 @@ enum PerceptionVision {
     return Thread.isMainThread ? readOrientation() : DispatchQueue.main.sync(execute: readOrientation)
   }
 
-  static func rotation(_ orientation: CGImagePropertyOrientation) -> Int {
-    switch orientation {
-    case .right: return 90
-    case .left: return 270
-    case .down: return 180
-    default: return 0
-    }
-  }
-
   static func sensorBounds(_ observation: CGRect, orientation: CGImagePropertyOrientation) -> [String: Double] {
     let x = observation.origin.x
     let y = 1 - observation.origin.y - observation.height
@@ -48,7 +39,7 @@ enum PerceptionVision {
   static func people(frame: ARFrame, settings: PerceptionSettings) throws -> [[String: Any]] {
     let request = VNDetectHumanRectanglesRequest()
     request.upperBodyOnly = false
-    let orientation = interfaceOrientation()
+    let orientation = settings.orientation
     let handler = VNImageRequestHandler(cvPixelBuffer: frame.capturedImage, orientation: orientation, options: [:])
     try handler.perform([request])
     let observations = request.results ?? []
@@ -62,7 +53,7 @@ enum PerceptionVision {
           "cameraTimestampMs": timestamp, "bounds": bounds,
           "direction": Geometry.direction(normalizedX: bounds["x"]! + bounds["width"]! / 2,
             normalizedY: bounds["y"]! + bounds["height"]! / 2, distance: 1,
-            intrinsics: frame.camera.intrinsics, imageWidth: Int(frame.camera.imageResolution.width), imageHeight: Int(frame.camera.imageResolution.height))
+            intrinsics: frame.camera.intrinsics, imageWidth: Int(frame.camera.imageResolution.width), imageHeight: Int(frame.camera.imageResolution.height), orientation: orientation)
         ] as [String: Any]?
       }
       var object: [String: Any] = [
@@ -81,7 +72,7 @@ enum PerceptionVision {
     request.usesLanguageCorrection = false
     request.minimumTextHeight = 0.015
     if !settings.ocrLanguages.isEmpty { request.recognitionLanguages = settings.ocrLanguages }
-    let orientation = interfaceOrientation()
+    let orientation = settings.orientation
     let handler = VNImageRequestHandler(cvPixelBuffer: frame.capturedImage, orientation: orientation, options: [:])
     try handler.perform([request])
     let observations = request.results ?? []
@@ -93,7 +84,7 @@ enum PerceptionVision {
       let nx = bounds["x"]! + bounds["width"]! / 2
       let ny = bounds["y"]! + bounds["height"]! / 2
       let direction = measure?.direction ?? Geometry.direction(normalizedX: nx, normalizedY: ny, distance: 1,
-        intrinsics: frame.camera.intrinsics, imageWidth: Int(frame.camera.imageResolution.width), imageHeight: Int(frame.camera.imageResolution.height))
+        intrinsics: frame.camera.intrinsics, imageWidth: Int(frame.camera.imageResolution.width), imageHeight: Int(frame.camera.imageResolution.height), orientation: orientation)
       var result: [String: Any] = [
         "text": candidate.string, "confidence": Double(candidate.confidence), "bounds": bounds, "direction": direction
       ]
@@ -102,8 +93,9 @@ enum PerceptionVision {
     }
   }
 
-  static func writeJPEG(frame: ARFrame, quality: Double) throws -> [String: Any] {
-    let image = CIImage(cvPixelBuffer: frame.capturedImage)
+  static func writeJPEG(frame: ARFrame, quality: Double, orientation: CGImagePropertyOrientation) throws -> [String: Any] {
+    // Rotate the pixels, since a model's image decoder may ignore EXIF orientation.
+    let image = CIImage(cvPixelBuffer: frame.capturedImage).oriented(orientation)
     let context = CIContext(options: [.cacheIntermediates: false])
     guard let output = context.createCGImage(image, from: image.extent) else {
       throw PerceptionError("E_CAPTURE", "The captured camera image could not be rendered.")
@@ -112,10 +104,9 @@ enum PerceptionVision {
     guard let destination = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else {
       throw PerceptionError("E_CAPTURE", "A JPEG destination could not be created.")
     }
-    let orientation = interfaceOrientation()
     let properties: [CFString: Any] = [
       kCGImageDestinationLossyCompressionQuality: min(1, max(0.1, quality)),
-      kCGImagePropertyOrientation: Int(orientation.rawValue)
+      kCGImagePropertyOrientation: Int(CGImagePropertyOrientation.up.rawValue)
     ]
     CGImageDestinationAddImage(destination, output, properties as CFDictionary)
     guard CGImageDestinationFinalize(destination) else {
@@ -127,8 +118,8 @@ enum PerceptionVision {
     try (data as Data).write(to: url, options: .atomic)
     pruneCaptures(directory: directory, keeping: url)
     return [
-      "uri": url.absoluteURL.absoluteString, "width": CVPixelBufferGetWidth(frame.capturedImage),
-      "height": CVPixelBufferGetHeight(frame.capturedImage), "rotationDegrees": rotation(orientation),
+      "uri": url.absoluteURL.absoluteString, "width": output.width,
+      "height": output.height, "rotationDegrees": 0,
       "mimeType": "image/jpeg", "cameraTimestampMs": Geometry.timestamp(frame.timestamp)
     ]
   }

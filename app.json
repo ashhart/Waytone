@@ -11,6 +11,14 @@
       "supportsTablet": true,
       "bundleIdentifier": "dev.tensorfold.sonar",
       "infoPlist": {
+        "UIApplicationSceneManifest": {
+          "UIApplicationSupportsMultipleScenes": false,
+          "UISceneConfigurations": {
+            "UIWindowSceneSessionRoleApplication": [
+              { "UISceneConfigurationName": "Sonar", "UISceneDelegateClassName": "SonarSceneDelegate" }
+            ]
+          }
+        },
         "NSCameraUsageDescription": "Identify nearby objects, obstacles, seats, and text. Images are processed on this device.",
         "NSMicrophoneUsageDescription": "Hear your questions through the phone microphone or a connected headset. Audio stays on this device.",
         "NSSpeechRecognitionUsageDescription": "Convert your spoken questions into text on this device.",
@@ -49,8 +57,8 @@
           "image": "./assets/splash-icon.png",
           "imageWidth": 150,
           "resizeMode": "contain",
-          "backgroundColor": "#f2f7f8",
-          "dark": { "backgroundColor": "#07111b" }
+          "backgroundColor": "#f6f8fd",
+          "dark": { "backgroundColor": "#090b12" }
         }
       ],
       "./plugins/with-guide-config.cjs"

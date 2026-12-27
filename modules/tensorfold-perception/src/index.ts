@@ -90,6 +90,7 @@ export interface SceneSnapshot {
   trackingReady: boolean;
   depthState: DepthState;
   validDepthFraction: number;
+  centerDepthMeters?: number;
   cameraOrientation: 'calibrated-forward' | 'camera-forward' | 'unknown';
   objects: SceneObject[];
   freeSeats: SeatCandidate[];

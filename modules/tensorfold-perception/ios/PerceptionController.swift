@@ -35,7 +35,7 @@ final class PerceptionController: NSObject, ARSessionDelegate {
     let depth = ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
     let mesh = ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification)
     var limitations: [String] = []
-    if !ARWorldTrackingConfiguration.isSupported { limitations.append("ARKit world tracking is unavailable on this device.") }
+    if !ARWorldTrackingConfiguration.isSupported { limitations.append("This device doesn’t support the camera tracking Sonar needs.") }
     if !depth { limitations.append("Scene-depth proximity requires a device with ARKit scene-depth support, typically LiDAR.") }
     if !mesh { limitations.append("Seat and surface classification requires ARKit mesh classification.") }
     let permission = cameraPermission()
@@ -54,11 +54,12 @@ final class PerceptionController: NSObject, ARSessionDelegate {
   }
 
   func start(options: [String: Any]?, completion: @escaping (Result<[String: Any], PerceptionError>) -> Void) {
-    do { settings = try PerceptionSettings(options) }
+    let requested: PerceptionSettings
+    do { requested = try PerceptionSettings(options) }
     catch let error as PerceptionError { completion(.failure(error)); return }
     catch { completion(.failure(PerceptionError("E_OPTIONS", "The perception settings are invalid."))); return }
     guard ARWorldTrackingConfiguration.isSupported else {
-      completion(.failure(PerceptionError("E_AR_UNSUPPORTED", "ARKit world tracking is unavailable on this device."))); return
+      completion(.failure(PerceptionError("E_AR_UNSUPPORTED", "This device doesn’t support the camera tracking Sonar needs."))); return
     }
     let begin = { [weak self] in
       guard let self else { return }
@@ -72,9 +73,12 @@ final class PerceptionController: NSObject, ARSessionDelegate {
         if ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification) {
           configuration.sceneReconstruction = .meshWithClassification
         }
+        let orientation = PerceptionVision.interfaceOrientation()
         self.session.delegateQueue = self.processingQueue
         self.session.run(configuration, options: [.resetTracking, .removeExistingAnchors])
         self.processingQueue.async {
+          self.settings = requested
+          self.settings.orientation = orientation
           self.active = true
           self.latestSnapshot = nil
           self.latestPeople = []
@@ -136,17 +140,27 @@ final class PerceptionController: NSObject, ARSessionDelegate {
   }
 
   func capture(options: [String: Any]?, completion: @escaping (Result<[String: Any], PerceptionError>) -> Void) {
+    processingQueue.async {
+      self.captureFrame(options: options, completion: completion)
+    }
+  }
+
+  private func captureFrame(options: [String: Any]?, completion: @escaping (Result<[String: Any], PerceptionError>) -> Void) {
+    guard !captureInProgress else {
+      completion(.failure(PerceptionError("E_CAPTURE_BUSY", "A scene capture is already in progress."))); return
+    }
     guard active, let frame = session.currentFrame else {
       completion(.failure(PerceptionError("E_NO_FRAME", "Start a perception session and wait for a camera frame."))); return
     }
     let age = (ProcessInfo.processInfo.systemUptime - frame.timestamp) * 1000
-    guard age <= settings.maximumFrameAgeMs else {
+    guard age >= -100, age <= settings.maximumFrameAgeMs else {
       completion(.failure(PerceptionError("E_STALE_FRAME", "The latest camera frame is stale. Wait for fresh tracking before capturing."))); return
     }
     let includeImage = options?["includeImage"] as? Bool ?? true
     let detectPeople = options?["detectPeople"] as? Bool ?? settings.detectPeople
     let recognizeText = options?["recognizeText"] as? Bool ?? settings.recognizeText
     let quality = options?["jpegQuality"] as? Double ?? 0.85
+    let captureSettings = settings
     captureInProgress = true
     visionQueue.async {
       var people: [[String: Any]] = []
@@ -154,19 +168,19 @@ final class PerceptionController: NSObject, ARSessionDelegate {
       var captureError: PerceptionError?
       var personScanSucceeded = true
       if detectPeople {
-        do { people = try PerceptionVision.people(frame: frame, settings: self.settings) }
+        do { people = try PerceptionVision.people(frame: frame, settings: captureSettings) }
         catch {
           personScanSucceeded = false
           self.report("E_VISION", "Person detection failed for this capture: \(error.localizedDescription)", recoverable: true)
         }
       }
       if recognizeText {
-        do { text = try PerceptionVision.text(frame: frame, settings: self.settings) }
+        do { text = try PerceptionVision.text(frame: frame, settings: captureSettings) }
         catch { self.report("E_OCR", "On-device text recognition failed: \(error.localizedDescription)", recoverable: true) }
       }
       var image: [String: Any]?
       if includeImage {
-        do { image = try PerceptionVision.writeJPEG(frame: frame, quality: quality) }
+        do { image = try PerceptionVision.writeJPEG(frame: frame, quality: quality, orientation: captureSettings.orientation) }
         catch let error as PerceptionError { captureError = error }
         catch { captureError = PerceptionError("E_CAPTURE", "JPEG capture failed: \(error.localizedDescription)") }
       }
@@ -178,7 +192,8 @@ final class PerceptionController: NSObject, ARSessionDelegate {
           return
         }
         if detectPeople, personScanSucceeded { self.updatePeople(people, timestamp: Geometry.timestamp(frame.timestamp)) }
-        let snapshot = self.makeSnapshot(frame: frame, mode: "capture", ocr: text, image: image)
+        else { self.lastPersonScanTimestampMs = nil }
+        let snapshot = self.makeSnapshot(frame: frame, mode: "capture", ocr: text, image: image, settings: captureSettings, frameAge: age)
         self.captureInProgress = false
         if let captureError {
           self.latestCaptureURI = nil
@@ -238,13 +253,21 @@ final class PerceptionController: NSObject, ARSessionDelegate {
       return
     }
     lastEmissionUptime = now
-    let snapshot = makeSnapshot(frame: frame, mode: "proximity", ocr: [], image: nil)
+    // Read UIKit on the main thread without blocking the AR session or its shutdown.
+    DispatchQueue.main.async {
+      let orientation = PerceptionVision.interfaceOrientation()
+      self.processingQueue.async { self.settings.orientation = orientation }
+    }
+    let snapshot = makeSnapshot(frame: frame, mode: "proximity", ocr: [], image: nil,
+                                settings: settings, frameAge: (now - frame.timestamp) * 1000)
     latestSnapshot = snapshot
     emit?("onSnapshot", snapshot)
     emit?("onStatus", status(snapshot))
     if snapshot["depthState"] as? String == "available", isNormalTracking(frame.camera.trackingState) {
       let obstacles = (snapshot["obstacles"] as? [[String: Any]] ?? []).filter { ($0["nearestDistanceMeters"] as? Double ?? .infinity) <= settings.warningDistance }
-      for obstacle in obstacles {
+      if let obstacle = obstacles.min(by: {
+        ($0["nearestDistanceMeters"] as? Double ?? .infinity) < ($1["nearestDistanceMeters"] as? Double ?? .infinity)
+      }) {
         let distance = obstacle["nearestDistanceMeters"] as? Double ?? .infinity
         let warning: [String: Any] = [
           "timestampMs": Date().timeIntervalSince1970 * 1000, "snapshotId": snapshot["id"] as? String ?? UUID().uuidString,
@@ -259,16 +282,16 @@ final class PerceptionController: NSObject, ARSessionDelegate {
     if allowVision { schedulePeople(frame) }
   }
 
-  private func makeSnapshot(frame: ARFrame, mode: String, ocr: [[String: Any]], image: [String: Any]?) -> [String: Any] {
+  private func makeSnapshot(frame: ARFrame, mode: String, ocr: [[String: Any]], image: [String: Any]?,
+                            settings: PerceptionSettings, frameAge age: Double) -> [String: Any] {
     let cameraTimestamp = Geometry.timestamp(frame.timestamp)
-    let age = Date().timeIntervalSince1970 * 1000 - cameraTimestamp
     let analysis = Geometry.analyze(depth: frame.sceneDepth, camera: frame.camera, timestampMs: cameraTimestamp, settings: settings)
     let depthSupported = ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
     let stale = age > settings.maximumFrameAgeMs || age < -100
     var depthState = "unavailable"
     var healthIssues: [String] = []
-    if !depthSupported { depthState = "unsupported"; healthIssues.append("ARKit scene depth is unsupported on this device.") }
-    else if stale { depthState = "stale"; healthIssues.append("The camera frame is outside the freshness window.") }
+    if stale { depthState = "stale"; healthIssues.append("Waiting for a fresh camera frame.") }
+    else if !depthSupported { depthState = "unsupported"; healthIssues.append("Camera only. LiDAR distance estimates and obstacle alerts are unavailable.") }
     else if frame.sceneDepth != nil && !analysis.aligned { depthState = "misaligned"; healthIssues.append("Camera and depth image aspect ratios do not align.") }
     else if analysis.valid { depthState = "available" }
     else { healthIssues.append(frame.sceneDepth == nil ? "No scene-depth frame is available yet." : "Depth confidence is too low for proximity measurements.") }
@@ -319,6 +342,12 @@ final class PerceptionController: NSObject, ARSessionDelegate {
       "sensorHealth": sensorHealth, "obstacles": freshGeometry ? analysis.obstacles : [],
       "objects": objects, "freeSeats": seats, "ocr": validOCR
     ]
+    if mode == "capture", freshGeometry,
+       let centre = Geometry.measure(depth: frame.sceneDepth, bounds: ["x": 0.47, "y": 0.47, "width": 0.06, "height": 0.06],
+                                     intrinsics: frame.camera.intrinsics, resolution: frame.camera.imageResolution, settings: settings),
+       centre.coverage >= 0.5, centre.confidence >= 0.75 {
+      snapshot["centerDepthMeters"] = centre.distance
+    }
     if let image { snapshot["image"] = image }
     return snapshot
   }
@@ -332,15 +361,16 @@ final class PerceptionController: NSObject, ARSessionDelegate {
         evidence.append(["kind": "stale-depth", "detail": "Seat geometry is not backed by a fresh depth frame."])
       } else if !settings.detectPeople {
         evidence.append(["kind": "person-scan-unavailable", "detail": "Person detection is disabled, so seat occupancy is unknown."])
-      } else if let scan = lastPersonScanTimestampMs, timestamp - scan <= 2500 {
+      } else if let scan = lastPersonScanTimestampMs, abs(timestamp - scan) <= 2500 {
         var overlapped = false
         for person in people {
           guard let seatBounds = seat["bounds"] as? [String: Double], let personBounds = person["bounds"] as? [String: Double],
-            let seatDistance = seat["distanceMeters"] as? Double, let personDistance = person["distanceMeters"] as? Double else { continue }
+            let seatDistance = seat["distanceMeters"] as? Double else { overlapped = true; break }
           let seatLeft = seatBounds["x"]!, seatRight = seatLeft + seatBounds["width"]!
           let personLeft = personBounds["x"]!, personRight = personLeft + personBounds["width"]!
           let overlap = max(0, min(seatRight, personRight) - max(seatLeft, personLeft))
-          if overlap > 0 && abs(seatDistance - personDistance) < 1.0 {
+          let personDistance = person["distanceMeters"] as? Double
+          if overlap > 0 && (personDistance.map { abs(seatDistance - $0) < 1.0 } ?? true) {
             overlapped = true
             evidence.append(["kind": "person-overlap", "detail": "A detected person overlaps the seat direction and measured depth.", "objectId": person["id"] as? String ?? "person"])
           }
@@ -371,9 +401,10 @@ final class PerceptionController: NSObject, ARSessionDelegate {
     guard now - lastPersonRequestUptime >= 1 else { return }
     lastPersonRequestUptime = now
     personTaskRunning = true
+    let scanSettings = settings
     visionQueue.async {
       do {
-        let people = try PerceptionVision.people(frame: frame, settings: self.settings)
+        let people = try PerceptionVision.people(frame: frame, settings: scanSettings)
         self.processingQueue.async {
           self.personTaskRunning = false
           if self.active { self.updatePeople(people, timestamp: Geometry.timestamp(frame.timestamp)) }

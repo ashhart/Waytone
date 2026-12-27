@@ -70,8 +70,6 @@ Input may be base64 or one file in an app-owned temporary/cache directory. The i
 
 On the Android API 36 arm64 emulator with 6 GiB RAM, the real settings surface installed the pinned 363 MB bundle and loaded the CPU-decoder/GPU-vision configuration. The original GPU-decoder configuration failed with `Can not find OpenCL library on this device`; the explicit decoder change avoided that sampler failure without a cloud or fabricated-response fallback.
 
-The real `What's ahead?` flow captured a frozen emulator frame, ran offline perception and OCR, and generated `unoccupied chair | center` in one measured 5.2-second probe. The strict parser accepted the line but required native geometry for seat availability. The final visible response was `From the captured view: Looks like chair ahead.` with no steps or metric distance, matching camera-only sensor limits.
+An earlier probe produced the label “unoccupied chair” for a virtual house. After removing the example labels from the prompt, SmolVLM2-500M returned “house” on both the iOS simulator and Android emulator. The app reported the appearance without a location or distance.
 
-Focused guidance tests cover market object queries, seat-evidence rejection and corroboration, street-object direction and step estimates, stale snapshots, generated-answer evidence binding, and malformed visual output. These tests do not establish recognition quality in physical stores, restaurants, or streets.
-
-These emulator checks do not establish production latency, cancellation, memory pressure, physical GPU compatibility, or scene-recognition quality. Test those paths on physical devices. iOS physical-device inference and camera, depth, Bluetooth, haptics, offline speech, model-memory, and thermal checks also still require physical hardware.
+Physical camera, depth, audio routing, haptics and sustained performance still need testing on devices.

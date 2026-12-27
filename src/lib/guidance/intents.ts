@@ -4,6 +4,7 @@ export type GuidanceIntent =
   | { kind: 'repeat' }
   | { kind: 'seat' }
   | { kind: 'ahead' }
+  | { kind: 'distance' }
   | { kind: 'read' }
   | { kind: 'question'; question: string }
 
@@ -13,6 +14,7 @@ export function parseIntent(text: string): GuidanceIntent {
   if (/^(pause guidance|stop guidance|end guidance|stop session)$/.test(value)) return { kind: 'stop-session' }
   if (/^(stop|be quiet|quiet|stop talking|cancel)$/.test(value)) return { kind: 'stop-speech' }
   if (/^(repeat|say that again|repeat that)$/.test(value)) return { kind: 'repeat' }
+  if (/^(how far (ahead|in front of me)|measure (ahead|distance|the distance)|distance ahead)$/.test(value)) return { kind: 'distance' }
   if (/(find|available|free|empty).*(seat|chair|table)|(seat|chair|table).*(find|available|free|empty)/.test(value)) return { kind: 'seat' }
   if (/^(read|read this|read the sign|what does (this|that) say|read text)$/.test(value)) return { kind: 'read' }
   if (/^(what(?:'s| is)? (ahead|in front)|describe ahead|obstacles ahead|around me|what(?:'s| is)? around)$/.test(value)) return { kind: 'ahead' }

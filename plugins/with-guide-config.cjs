@@ -1,6 +1,24 @@
-const { withAndroidManifest, withProjectBuildGradle, withPodfile } = require('@expo/config-plugins')
+const { readFileSync } = require('node:fs')
+const { join } = require('node:path')
+const { withAppDelegate, withAndroidManifest, withProjectBuildGradle, withPodfile } = require('@expo/config-plugins')
 
 module.exports = function withGuideConfig(config) {
+  config = withAppDelegate(config, (mod) => {
+    const delegate = mod.modResults
+    const marker = '// Sonar scene lifecycle'
+    const template = delegate.contents.split(marker)[0]
+    const initialWindow = /    window = UIWindow\(frame: UIScreen\.main\.bounds\)[\s\S]*?launchOptions: launchOptions\)/
+    if (!template.includes('var initialOptions:') && !initialWindow.test(template)) {
+      throw new Error('Could not find Expo’s window setup for Sonar.')
+    }
+    const source = template
+      .replace(initialWindow, '    initialOptions = launchOptions')
+      .replace(/  var window: UIWindow\?\n(?!  var initialOptions:)/, '  var window: UIWindow?\n  var initialOptions: [UIApplication.LaunchOptionsKey: Any]?\n')
+    const scene = readFileSync(join(__dirname, 'SonarSceneDelegate.swift'), 'utf8')
+    delegate.contents = source.trimEnd() + '\n\n' + marker + '\n' + scene
+    return mod
+  })
+
   config = withProjectBuildGradle(config, (mod) => {
     if (mod.modResults.language !== 'groovy') return mod
     if (!mod.modResults.contents.includes('Sonar Kotlin compiler contract')) {

@@ -8,7 +8,7 @@ import * as Haptics from '../../../modules/tensorfold-haptics/src'
 import { useAppSettings } from '../SettingsContext'
 import { WarningGate } from './alerts'
 import { parseIntent } from './intents'
-import { answerAhead, answerQuestion, answerSeats, answerText, buildGenerationRequest, sensorLimit, validatedGeneratedAnswer } from './scene'
+import { answerAhead, answerDistance, answerQuestion, answerSeats, answerText, buildGenerationRequest, sensorLimit, validatedGeneratedAnswer } from './scene'
 import { mergeVisionEvidence, visionPrompt } from './vision'
 import type { EngineCapabilities, EngineStatus, GuidanceController, SceneSnapshot, SceneWarning, SessionState, VoiceCapabilities } from './types'
 
@@ -37,6 +37,7 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
   const [statusMessage, setStatusMessage] = useState('Start guidance when your camera is unobstructed.')
   const [listening, setListening] = useState(false)
   const [speaking, setSpeaking] = useState(false)
+  const [processing, setProcessing] = useState(false)
   const [lastAnswer, setLastAnswer] = useState('')
   const [lastTranscript, setLastTranscript] = useState('')
   const [snapshot, setSnapshot] = useState<SceneSnapshot>()
@@ -45,7 +46,9 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
   const [voice, setVoice] = useState<VoiceCapabilities>()
   const [vision, setVision] = useState<EngineCapabilities>()
   const [visionStatus, setVisionStatus] = useState<EngineStatus>({ state: 'not-installed' })
-  const snapshotRef = useRef<SceneSnapshot | undefined>(undefined)
+  const [depthSupported, setDepthSupported] = useState<boolean>()
+  const [liveDepth, setLiveDepth] = useState(false)
+  const depthTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const settingsRef = useRef(settings)
   const stateRef = useRef<SessionState>('idle')
   const answerRef = useRef('')
@@ -67,7 +70,6 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
   const voicePermissionPending = useRef(false)
 
   settingsRef.current = settings
-  snapshotRef.current = snapshot
   stateRef.current = state
   answerRef.current = lastAnswer
   listeningRef.current = listening
@@ -88,7 +90,7 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
       listeningRef.current = false
       if (mounted.current) {
         setListening(false)
-        setStatusMessage(error instanceof Error ? error.message : 'Continuous on-device listening is unavailable. Use the Ask a question control.')
+        setStatusMessage(error instanceof Error ? error.message : 'Hands-free listening is unavailable. Tap Ask by voice.')
       }
     }
     const foreground = await waitForPostPermissionForeground()
@@ -101,6 +103,12 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
     stateRef.current = next
     setState(next)
     setStatusMessage(message)
+  }
+
+  // Native callbacks need the request ID immediately, even between screen renders.
+  function setProcessingRequest(requestId: string | undefined) {
+    processingRequest.current = requestId
+    setProcessing(requestId !== undefined)
   }
 
   async function speak(text: string, urgent = false) {
@@ -126,7 +134,9 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
 
   async function pause(silent = false) {
     pausing.current = true
-    processingRequest.current = undefined
+    clearTimeout(depthTimeout.current)
+    setLiveDepth(false)
+    setProcessingRequest(undefined)
     const requestId = activeRequest.current
     if (requestId) await Engine.cancel(requestId).catch(() => {})
     activeRequest.current = undefined
@@ -138,7 +148,7 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
     gate.current.reset()
     mounted.current && setListening(false)
     mounted.current && setSpeaking(false)
-    updateState('paused', 'Guidance paused. Start again when the camera is unobstructed.')
+    updateState('paused', 'The camera and microphone are off.')
     if (!silent) await speak('Guidance paused.')
   }
 
@@ -154,15 +164,17 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
 
   async function start() {
     if (stateRef.current === 'starting' || stateRef.current === 'active') return
-    updateState('starting', 'Starting camera, depth, and voice services.')
+    updateState('starting', 'Getting your camera and audio ready.')
     gate.current.reset()
     sensorDegraded.current = false
     voiceRetryBlocked.current = false
-    snapshotRef.current = undefined
+    clearTimeout(depthTimeout.current)
+    setLiveDepth(false)
     setSnapshot(undefined)
     try {
       const capabilities = await Perception.getCapabilities()
       depthExpected.current = capabilities.depth
+      setDepthSupported(capabilities.depth)
       if (!capabilities.available) throw new Error(capabilities.reason || 'Camera perception is unavailable on this device.')
       await Perception.startSession(settingsRef.current)
       // Permission promises can resolve before Android's resume event reaches React Native.
@@ -171,7 +183,8 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
         return
       }
       await activateKeepAwakeAsync('guidance')
-      updateState(capabilities.depth ? 'active' : 'degraded', capabilities.depth ? 'Guidance active. Point the camera where you want to inspect.' : 'Camera guidance is active without depth. Distances and step estimates are unavailable.')
+      if (capabilities.depth) updateState('active', '')
+      else updateState('degraded', 'Depth is unavailable. Sonar can’t estimate distances or steps.')
       await speak(capabilities.depth ? 'Guidance started.' : 'Guidance started without depth measurements.')
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Guidance could not start.'
@@ -197,27 +210,32 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
     if (stateRef.current !== 'active' && stateRef.current !== 'degraded') await start()
     if (stateRef.current === 'error') return
     if (processingRequest.current) return
-    setLastTranscript(question)
     requestCounter.current += 1
     const requestId = `scene-${Date.now()}-${requestCounter.current}`
-    processingRequest.current = requestId
+    setProcessingRequest(requestId)
     try {
       await Voice.stopListening()
       setListening(false)
       listeningRef.current = false
       void speak('Inspecting the current view.')
-      const captured = await Perception.captureScene()
+      const measuring = intent.kind === 'distance'
+      const useVision = !measuring && intent.kind !== 'read' && visionStatus.state === 'ready'
+      const captured = await Perception.captureScene({
+        includeImage: useVision,
+        detectPeople: !measuring,
+        recognizeText: intent.kind === 'read' || intent.kind === 'question',
+      })
       let nextSnapshot: SceneSnapshot = captured
-      const captureWasFresh = captured.trackingReady && Date.now() - captured.observedAt <= 3_000
-      if (visionStatus.state === 'ready' && processingRequest.current === requestId && stateRef.current !== 'paused' && (captured.imageBase64 || captured.temporaryImagePath)) {
+      const captureWasFresh = !sensorLimit(captured)
+      if (useVision && captureWasFresh && processingRequest.current === requestId && stateRef.current !== 'paused' && (captured.imageBase64 || captured.temporaryImagePath)) {
         activeVisionRequest.current = `${requestId}-vision`
         try {
           const raw = await Vision.describeScene({
             requestId: activeVisionRequest.current,
-            prompt: visionPrompt(intent.kind === 'question' ? intent.question : question),
+            prompt: visionPrompt(),
             imageBase64: captured.imageBase64,
             temporaryImagePath: captured.temporaryImagePath,
-            maxTokens: 96,
+            maxTokens: 40,
           })
           nextSnapshot = mergeVisionEvidence(raw, nextSnapshot)
         } catch (error) {
@@ -234,14 +252,12 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
         }
       }
       if (stateRef.current === 'paused' || processingRequest.current !== requestId) return
-      const storedSnapshot = { ...nextSnapshot, imageBase64: undefined, temporaryImagePath: undefined }
-      snapshotRef.current = storedSnapshot
-      setSnapshot(storedSnapshot)
+      nextSnapshot = { ...nextSnapshot, imageBase64: undefined, temporaryImagePath: undefined }
       let generatedAnswer: string | undefined
-      if (engineStatus.state === 'ready' && intent.kind === 'question') {
+      if (captureWasFresh && engineStatus.state === 'ready' && intent.kind === 'question') {
         activeRequest.current = requestId
         try {
-          const raw = await Engine.generate(buildGenerationRequest(intent.kind === 'question' ? intent.question : question, nextSnapshot, requestId))
+          const raw = await Engine.generate(buildGenerationRequest(intent.question, nextSnapshot, requestId))
           generatedAnswer = validatedGeneratedAnswer(raw, nextSnapshot) || undefined
         } catch (error) {
           if (processingRequest.current === requestId) setStatusMessage(error instanceof Error ? error.message : 'TensorFold inference is unavailable; using measured scene facts.')
@@ -251,19 +267,27 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
       }
       if ((stateRef.current as SessionState) === 'paused' || processingRequest.current !== requestId) return
       const frozenResponse = captureWasFresh && Date.now() - captured.observedAt > 3_000
-      const fallback = intent.kind === 'seat' ? answerSeats(nextSnapshot, frozenResponse) : intent.kind === 'read' ? answerText(nextSnapshot, frozenResponse) : intent.kind === 'question' ? answerQuestion(intent.question, nextSnapshot, frozenResponse) : answerAhead(nextSnapshot, frozenResponse)
+      let fallback: string
+      switch (intent.kind) {
+        case 'distance': fallback = answerDistance(nextSnapshot); break
+        case 'seat': fallback = answerSeats(nextSnapshot, frozenResponse); break
+        case 'read': fallback = answerText(nextSnapshot, frozenResponse); break
+        case 'question': fallback = answerQuestion(intent.question, nextSnapshot, frozenResponse); break
+        case 'ahead': fallback = answerAhead(nextSnapshot, frozenResponse); break
+      }
       const responseLimit = sensorLimit(nextSnapshot, frozenResponse)
       const selected = responseLimit ?? generatedAnswer ?? fallback
       const answer = frozenResponse && !responseLimit ? `From the captured view: ${selected}` : selected
+      setLastTranscript(question)
       setLastAnswer(answer)
       answerRef.current = answer
-      if (processingRequest.current === requestId) processingRequest.current = undefined
+      setProcessingRequest(undefined)
       await speak(answer)
     } catch (error) {
       if (activeRequest.current === requestId) activeRequest.current = undefined
       if (activeVisionRequest.current === `${requestId}-vision`) activeVisionRequest.current = undefined
       if (stateRef.current === 'paused' || processingRequest.current !== requestId) return
-      processingRequest.current = undefined
+      setProcessingRequest(undefined)
       const message = error instanceof Error ? error.message : 'Scene capture failed.'
       setStatusMessage(message)
       await speak('I could not inspect this view. Keep the camera uncovered and try again.')
@@ -317,7 +341,7 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
     const visionRequestId = activeVisionRequest.current
     activeRequest.current = undefined
     activeVisionRequest.current = undefined
-    processingRequest.current = undefined
+    setProcessingRequest(undefined)
     try {
       const cancellations = [Voice.stopSpeaking(), Voice.stopListening()]
       if (requestId) cancellations.push(Engine.cancel(requestId).catch(() => {}))
@@ -336,8 +360,9 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
   async function installModel() {
     setEngineStatus({ state: 'downloading', progress: 0, message: 'Preparing the model download.' })
     try {
-      const result = await Engine.installModel()
-      setEngineStatus(result)
+      const installed = await Engine.installModel()
+      if (installed.state === 'installed') await activateConversation(installed)
+      else setEngineStatus(installed)
     } catch (error) {
       if (isInstallCancellation(error)) setEngineStatus({ state: 'not-installed', message: 'Download cancelled. No model was installed.' })
       else setEngineStatus({ state: 'error', message: error instanceof Error ? error.message : 'Model installation failed.' })
@@ -362,20 +387,22 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  async function loadModel() {
-    setEngineStatus({ state: 'loading', installationId: engineStatus.installationId, message: 'Loading TensorFold into memory.' })
+  async function activateConversation(installed: EngineStatus) {
+    setEngineStatus({ state: 'loading', installationId: installed.installationId, message: 'Loading Qwen3.5-2B.' })
     try {
-      const result = await Engine.loadModel(engineStatus.installationId)
+      const result = await Engine.loadModel(installed.installationId)
       setEngineStatus(result)
     } catch (error) {
-      setEngineStatus({ state: 'error', installationId: engineStatus.installationId, message: error instanceof Error ? error.message : 'Model loading failed.' })
+      setEngineStatus({ state: 'error', installationId: installed.installationId, message: error instanceof Error ? error.message : 'Model loading failed.' })
     }
   }
 
   async function installVisionModel() {
     setVisionStatus({ state: 'downloading', progress: 0, message: 'Preparing the visual model download.' })
     try {
-      setVisionStatus(await Vision.installModel())
+      const installed = await Vision.installModel()
+      if (installed.state === 'installed') await activateVision(installed)
+      else setVisionStatus(installed)
     } catch (error) {
       if (isInstallCancellation(error)) setVisionStatus({ state: 'not-installed', message: 'Download cancelled. No visual model was installed.' })
       else setVisionStatus({ state: 'error', message: error instanceof Error ? error.message : 'Visual model installation failed.' })
@@ -401,33 +428,45 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  async function loadVisionModel() {
-    setVisionStatus({ state: 'loading', installationId: visionStatus.installationId, message: 'Loading SmolVLM2 into memory.' })
+  async function activateVision(installed: EngineStatus) {
+    setVisionStatus({ state: 'loading', installationId: installed.installationId, message: 'Loading SmolVLM2.' })
     try {
-      setVisionStatus(await Vision.loadModel(visionStatus.installationId))
+      setVisionStatus(await Vision.loadModel(installed.installationId))
     } catch (error) {
-      setVisionStatus({ state: 'error', installationId: visionStatus.installationId, message: error instanceof Error ? error.message : 'Visual model loading failed.' })
+      setVisionStatus({ state: 'error', installationId: installed.installationId, message: error instanceof Error ? error.message : 'Visual model loading failed.' })
     }
   }
 
   useEffect(() => {
     mounted.current = true
-    void Promise.allSettled([Engine.getCapabilities(), Engine.getStatus(), Voice.getCapabilities(), Vision.getCapabilities(), Vision.getStatus()]).then(([engineCaps, storedStatus, voiceCaps, visionCaps, storedVisionStatus]) => {
+    void Promise.allSettled([Engine.getCapabilities(), Engine.getStatus(), Voice.getCapabilities(), Vision.getCapabilities(), Vision.getStatus()]).then(async ([engineCaps, storedStatus, voiceCaps, visionCaps, storedVisionStatus]) => {
       if (!mounted.current) return
       if (engineCaps.status === 'fulfilled') setEngine(engineCaps.value)
-      if (storedStatus.status === 'fulfilled') setEngineStatus(storedStatus.value)
       if (voiceCaps.status === 'fulfilled') setVoice(voiceCaps.value)
       if (voiceCaps.status === 'fulfilled') previousRoute.current = voiceCaps.value.route
       if (visionCaps.status === 'fulfilled') setVision(visionCaps.value)
-      if (storedVisionStatus.status === 'fulfilled') setVisionStatus(storedVisionStatus.value)
+      // Only restore local installations. Initialise vision first to avoid competing memory spikes.
+      const restoreConversation = engineCaps.status === 'fulfilled' && engineCaps.value.available &&
+        storedStatus.status === 'fulfilled' && storedStatus.value.state === 'installed'
+      if (restoreConversation) setEngineStatus({ state: 'loading', message: 'Waiting for visual guidance to load.' })
+      else if (storedStatus.status === 'fulfilled') setEngineStatus(storedStatus.value)
+      if (storedVisionStatus.status === 'fulfilled') {
+        if (visionCaps.status === 'fulfilled' && visionCaps.value.available && storedVisionStatus.value.state === 'installed') {
+          await activateVision(storedVisionStatus.value)
+        } else setVisionStatus(storedVisionStatus.value)
+      }
+      if (mounted.current && restoreConversation) await activateConversation(storedStatus.value)
     })
     return () => { mounted.current = false }
   }, [])
 
+  // Only a change to the preference should restart the recognizer.
+  const resumeHandsFree = useRef(resumeListening)
+  resumeHandsFree.current = resumeListening
   useEffect(() => {
     if (settings.continuousListening) {
       voiceRetryBlocked.current = false
-      void resumeListening()
+      void resumeHandsFree.current()
     }
     else {
       listeningRef.current = false
@@ -446,7 +485,12 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
       if (event.type === 'error' && event.message) setStatusMessage(event.message)
     })
     const perceptionEvents = Perception.addPerceptionListener((event: Perception.PerceptionEvent) => {
-      if (event.snapshot) {
+      if (event.snapshot && !pausing.current && (stateRef.current === 'active' || stateRef.current === 'degraded')) {
+        const age = Date.now() - event.snapshot.observedAt
+        const measured = event.snapshot.trackingReady && event.snapshot.depthState === 'ready' && age >= -100 && age <= 1000
+        clearTimeout(depthTimeout.current)
+        setLiveDepth(measured)
+        if (measured) depthTimeout.current = setTimeout(() => setLiveDepth(false), 1000 - age)
         const healthy = event.snapshot.trackingReady && (!depthExpected.current || event.snapshot.depthState === 'ready')
         if (!healthy && stateRef.current === 'active') {
           sensorDegraded.current = true
@@ -456,7 +500,6 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
           updateState('active', 'Camera tracking and required depth are ready.')
           void speak('Camera tracking recovered.')
         }
-        snapshotRef.current = event.snapshot
         setSnapshot(event.snapshot)
       }
       if (event.warning) void handleWarning(event.warning)
@@ -487,6 +530,7 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
     })
     return () => {
       pausing.current = true
+      clearTimeout(depthTimeout.current)
       processingRequest.current = undefined
       engineEvents.remove()
       perceptionEvents.remove()
@@ -499,10 +543,10 @@ export function GuidanceProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const controller: GuidanceController = {
-    state, statusMessage, listening, speaking, processing: processingRequest.current !== undefined, lastAnswer, lastTranscript, snapshot,
+    state, statusMessage, listening, speaking, processing, lastAnswer, lastTranscript, snapshot, depthSupported, liveDepth,
     engine, engineStatus, vision, visionStatus, voice,
-    installModel, loadModel, cancelModelInstall, unloadModel,
-    installVisionModel, loadVisionModel, cancelVisionInstall, unloadVisionModel,
+    installModel, loadModel: () => activateConversation(engineStatus), cancelModelInstall, unloadModel,
+    installVisionModel, loadVisionModel: () => activateVision(visionStatus), cancelVisionInstall, unloadVisionModel,
     start, stop: pause, ask, repeat, stopSpeech,
   }
 

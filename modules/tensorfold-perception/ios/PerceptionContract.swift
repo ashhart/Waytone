@@ -32,9 +32,9 @@ enum PerceptionContract {
         id: "\(snapshotId)-\(sector)", label: "obstacle", confidence: confidence,
         direction: direction(obstacle["direction"] as? [String: Any]),
         clock: clock(obstacle["direction"] as? [String: Any]),
-        distance: obstacle["robustDistanceMeters"] as? Double ?? obstacle["nearestDistanceMeters"] as? Double,
+        distance: obstacle["nearestDistanceMeters"] as? Double ?? obstacle["robustDistanceMeters"] as? Double,
         steps: stepCount(obstacle),
-        evidence: ["Measured raw-depth sector \(sector) with \(Int((validFraction * 100).rounded())) percent valid pixels."]
+        evidence: ["depth", "Measured raw-depth sector \(sector) with \(Int((validFraction * 100).rounded())) percent valid pixels."]
       ))
     }
     for nativeObject in nativeObjects {
@@ -46,7 +46,7 @@ enum PerceptionContract {
         clock: clock(nativeObject["direction"] as? [String: Any]),
         distance: nativeObject["distanceMeters"] as? Double,
         steps: stepCount(nativeObject),
-        evidence: ["Geometry supplied by \(source), with timestamped confidence \(nativeObject["confidence"] as? Double ?? 0)."]
+        evidence: [source == "arkit-mesh-classification" ? "mesh" : "detector", source]
       ))
     }
     var freeSeats: [[String: Any]] = []
@@ -65,7 +65,7 @@ enum PerceptionContract {
         direction: direction(candidate["direction"] as? [String: Any]),
         clock: clock(candidate["direction"] as? [String: Any]),
         distance: candidate["distanceMeters"] as? Double,
-        steps: stepCount(seat ?? [:]), evidence: evidence
+        steps: stepCount(seat ?? [:]), evidence: ["mesh"] + evidence
       )
       seatObject["free"] = true
       // No-person-overlap is conservative evidence, not a guarantee that a chair is empty.
@@ -92,6 +92,10 @@ enum PerceptionContract {
       "validDepthFraction": validDepthFraction, "cameraOrientation": "camera-forward",
       "objects": objects, "freeSeats": freeSeats, "recognizedText": recognizedText, "notes": notes
     ]
+    if trackingReady, depthState == "ready", let distance = native["centerDepthMeters"] as? Double,
+       distance.isFinite, distance > 0 {
+      result["centerDepthMeters"] = distance
+    }
     if let image = native["image"] as? [String: Any], let uri = image["uri"] as? String {
       result["temporaryImagePath"] = uri
       result["imageWidth"] = image["width"]
@@ -105,11 +109,14 @@ enum PerceptionContract {
     let heading = direction(native["direction"] as? [String: Any])
     let distance = native["distanceMeters"] as? Double
     let measurement: String
-    if let steps = stepCount(obstacle) { measurement = "about \(Int(steps.rounded())) calibrated steps" }
+    if let steps = stepCount(obstacle) {
+      let count = max(1, Int(steps.rounded()))
+      measurement = count == 1 ? "about one step" : "about \(count) steps"
+    }
     else if let distance { measurement = "about \(String(format: "%.1f", max(0.1, distance))) metres" }
     else { measurement = "distance unavailable" }
     var result: [String: Any] = [
-      "id": "\(native["snapshotId"] as? String ?? UUID().uuidString)-\(native["sector"] as? String ?? "obstacle")",
+      "id": "depth-\(native["sector"] as? String ?? "obstacle")",
       "kind": "obstacle", "severity": native["severity"] as? String == "critical" ? "urgent" : "caution",
       "message": "Obstacle \(heading.replacingOccurrences(of: "-", with: " ")), \(measurement).",
       "observedAt": native["timestampMs"] as? Double ?? Date().timeIntervalSince1970 * 1000,

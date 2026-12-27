@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import { WarningGate } from '../src/lib/guidance/alerts'
 import { parseIntent } from '../src/lib/guidance/intents'
-import { answerAhead, answerQuestion, answerSeats, objectPhrase, validatedGeneratedAnswer } from '../src/lib/guidance/scene'
-import { mergeVisionEvidence } from '../src/lib/guidance/vision'
+import { answerAhead, answerDistance, answerQuestion, answerSeats, objectPhrase, validatedGeneratedAnswer } from '../src/lib/guidance/scene'
+import { mergeVisionEvidence, visionPrompt } from '../src/lib/guidance/vision'
+import { createDefaultManifest } from '../modules/tensorfold-engine/src/manifest'
 import type { SceneObject, SceneSnapshot, SceneWarning } from '../src/lib/guidance/types'
 
 const lamppost: SceneObject = {
@@ -12,6 +13,50 @@ const snapshot: SceneSnapshot = {
   observedAt: Date.now(), sequence: 4, trackingReady: true, depthState: 'ready', validDepthFraction: 0.8,
   cameraOrientation: 'calibrated-forward', objects: [lamppost], freeSeats: [], recognizedText: [], notes: [],
 }
+
+describe('on-device model and depth integration', () => {
+  test('uses the pinned file list with a mobile AbortSignal and no metadata downloads', async () => {
+    const signal = { aborted: false } as AbortSignal
+    const manifest = await createDefaultManifest(signal)
+    expect(manifest.files.reduce((sum, file) => sum + file.size, 0)).toBe(1_749_077_616)
+    expect(manifest.files.every(file => file.url.includes(manifest.revision) && /^[a-f0-9]{64}$/.test(file.sha256))).toBe(true)
+    await expect(createDefaultManifest({ aborted: true } as AbortSignal)).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  test('only measures the centre from fresh tracked depth, independently of model labels', () => {
+    expect(parseIntent('How far ahead?')).toEqual({ kind: 'distance' })
+    const scene = { ...snapshot, observedAt: Date.now(), centerDepthMeters: 1.56 }
+    expect(answerDistance(scene)).toContain('1.6 metres')
+    for (const change of [
+      { depthState: 'unavailable' as const }, { depthState: 'stale' as const }, { trackingReady: false },
+      { observedAt: Date.now() - 1200 }, { observedAt: Date.now() + 10_000 }, { observedAt: NaN },
+      { centerDepthMeters: undefined }, { centerDepthMeters: Infinity }, { centerDepthMeters: -1 },
+    ]) expect(answerDistance({ ...scene, ...change })).not.toContain('metre')
+  })
+
+  test('handles the real one-word model responses without guessing position or range', () => {
+    expect(visionPrompt()).not.toMatch(/chair|lamppost|house/)
+    for (const raw of [' house', ' house.']) {
+      const scene = mergeVisionEvidence(raw, { ...snapshot, objects: [] })
+      expect(answerAhead(scene)).toBe('I may be seeing a house.')
+      expect(scene.objects[0]?.distanceMeters).toBeUndefined()
+      expect(scene.freeSeats).toHaveLength(0)
+    }
+    for (const raw of ['unknown', 'clear', 'walk', 'safe', 'none']) {
+      expect(mergeVisionEvidence(raw, snapshot).objects).toBe(snapshot.objects)
+    }
+  })
+
+  test('does not assign a measurement to competing labels or infer occupancy from an obstacle', () => {
+    const obstacle = { ...lamppost, label: 'obstacle' }
+    const scene = { ...snapshot, objects: [obstacle] }
+    const result = mergeVisionEvidence('chair | right\nplant | right', scene)
+    expect(result.objects[0]).toEqual(obstacle)
+    expect(result.objects.slice(1).every(item => item.distanceMeters === undefined)).toBe(true)
+    expect(mergeVisionEvidence('unoccupied chair | right', scene).freeSeats).toHaveLength(0)
+    expect(mergeVisionEvidence('chair | right', { ...scene, depthState: 'lost' }).objects[0]).toEqual(obstacle)
+  })
+})
 
 describe('voice commands', () => {
   test('separates navigation and conversation commands', () => {

@@ -530,10 +530,7 @@ class ArcorePerceptionController(
     if (captureOptions != null && stale) {
       throw PerceptionException("E_STALE_FRAME", "The latest camera frame is stale. Wait for a fresh frame before capturing.")
     }
-    val issues = mutableListOf(
-      cameraOnlyReason ?: "ARCore is unavailable; using camera-only mode.",
-      "Camera-only mode has no sensor depth. Obstacle distances, meshes, safe-path claims, and proximity warnings are unavailable."
-    )
+    val issues = mutableListOf("Camera only. Distance estimates and obstacle alerts are unavailable.")
     if (stale) issues.add("No fresh camera frame is available.")
     val sensorHealth = mapOf<String, Any?>(
       "cameraAuthorized" to (cameraPermission() == "granted"), "depthSupported" to false,

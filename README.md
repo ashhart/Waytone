@@ -6,7 +6,7 @@ A standalone React Native application for eyes-free, on-device spatial assistanc
 
 1. Native ARKit or ARCore captures timestamped camera, tracking, depth, and confidence data.
 2. Native geometry and detectors produce proximity warnings, coarse direction and distance, step estimates, seat evidence, and OCR. This path does not wait for a language model.
-3. An explicit scene question can freeze one current frame for SmolVLM2-500M through LiteRT-LM. Its strict `object | direction` labels are supplemental appearance evidence, never depth or movement-safety decisions.
+3. An explicit scene question can freeze one current frame for SmolVLM2-500M through LiteRT-LM. A single noun is an uncertain visual label with no position or distance. A formatted `object | direction` response also provides a coarse direction.
 4. The guidance layer associates a visual label with measured geometry only for an unambiguous coarse-direction match. Otherwise it speaks the label without distance.
 5. TensorFold answers open questions when the platform has its native conversation backend. Every platform can use deterministic native scene facts. Generated prose is rejected when evidence IDs, known labels, directions, or numeric measurements do not match.
 6. Offline speech synthesis speaks the answer. Recognition restarts afterward while hands-free mode and guidance remain active.
@@ -30,6 +30,10 @@ Pausing, backgrounding, disabling hands-free mode, or losing a headphone route s
 Unsupported hardware or missing offline assets returns an explicit unavailable state. The app does not replace those failures with cloud inference or simulated measurements. ARCore depth is optional on supported ARCore devices; distances and steps are omitted when depth confidence or freshness is insufficient.
 
 ## Models
+
+In Settings, open On-device models and download the visual model first. Sonar verifies each download, loads it and restores installed models on subsequent launches. Unload releases memory until the next launch. Text reading and depth measurements work independently of both models.
+
+On an iPhone or iPad with supported scene depth, wait for LiDAR to show Measuring in Settings. Aim at a stationary surface and say or tap “How far ahead?” to measure the centre of the camera view. Sonar withholds the measurement if tracking, freshness or depth confidence is insufficient.
 
 - **TensorFold:** Qwen3.5-2B language inference for open scene questions. Installation uses pinned artifacts, checksums, atomic installation, explicit loading, and cancellation.
 - **Vision:** `litert-community/SmolVLM2-500M`, revision `8dbba113efdeca80107357d76ab00fc0c71048fd`, Apache-2.0, approximately 363 MB. Model output is limited to validated line-based object/seat labels and one conversation per frozen image.
@@ -70,3 +74,9 @@ The engine build creates both device and arm64 Simulator libraries, packages the
 The iOS run script downloads and verifies the pinned LiteRT-LM 0.19.1 XCFramework before building. For direct `expo prebuild`, CocoaPods, or `xcodebuild` commands, run `bun run vendor:litert-ios` first. The generated binary stays out of Git; the pinned production Swift wrappers and their license are in `modules/tensorfold-vision/ios/LiteRTLM/`.
 
 Use physical devices for camera, depth, Bluetooth, haptics, offline speech assets, model-memory, and thermal testing. Simulators and the web surface can verify interface and some native-runtime behavior but cannot qualify spatial guidance or device performance. Guidance supplements usual mobility aids; it never decides when a path is safe or when to cross a road.
+
+## Verification status
+
+The example in the original vision prompt led the model to report an unoccupied chair for a virtual house. With the example removed, SmolVLM2-500M returned “house” for that same frame on the iOS simulator and Android emulator. The Qwen checkpoint passed file verification but its Metal pipeline failed to compile in the simulator. Physical LiDAR testing remains outstanding.
+
+The 27 automated tests passed. The iOS simulator and Android emulator ran the visual model locally. Camera accuracy, Bluetooth routing, speech playback, haptics and sustained performance still need testing on physical devices.

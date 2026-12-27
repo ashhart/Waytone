@@ -110,7 +110,12 @@ public actor VisionController {
     guard let installer else { throw installerFailure ?? VisionFailure("E_MODEL_NOT_INSTALLED", "Model storage is unavailable.") }
     statusStore.set(Self.baseStatus("loading", progress: 0))
     do {
+      #if targetEnvironment(simulator)
+      // The simulator has no iOS process memory budget and reports zero.
+      let availableMemory = ProcessInfo.processInfo.physicalMemory
+      #else
       let availableMemory = UInt64(os_proc_available_memory())
+      #endif
       if availableMemory < VisionModel.recommendedFreeMemoryBytes {
         throw VisionFailure(
           "E_MODEL_RESOURCES",

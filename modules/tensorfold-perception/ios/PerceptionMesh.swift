@@ -47,7 +47,8 @@ final class MeshStore {
         }
         guard index < vertices.count else { faceVertices = []; break }
         var value = SIMD3<Float>()
-        memcpy(&value, vertexBytes.advanced(by: vertices.offset + index * vertices.stride), MemoryLayout<SIMD3<Float>>.size)
+        // ARKit stores packed float3 values, while SIMD3<Float> has a padded fourth lane.
+        memcpy(&value, vertexBytes.advanced(by: vertices.offset + index * vertices.stride), 3 * MemoryLayout<Float>.size)
         faceVertices.append(value)
       }
       guard faceVertices.count == 3 else { continue }
@@ -100,7 +101,7 @@ final class MeshStore {
               maximum = simd.max(maximum, corner)
               if corner.z > 0.1 {
                 let u = (Double(frame.camera.intrinsics[0, 0]) * corner.x / corner.z + Double(frame.camera.intrinsics[2, 0])) / Double(frame.camera.imageResolution.width)
-                let v = (Double(frame.camera.intrinsics[1, 1]) * corner.y / corner.z + Double(frame.camera.intrinsics[2, 1])) / Double(frame.camera.imageResolution.height)
+                let v = (Double(frame.camera.intrinsics[2, 1]) - Double(frame.camera.intrinsics[1, 1]) * corner.y / corner.z) / Double(frame.camera.imageResolution.height)
                 projected.append((u, v))
               }
             }
@@ -112,16 +113,16 @@ final class MeshStore {
           "id": "mesh-\(anchor.identifier.uuidString)-\(geometry.label)",
           "label": geometry.label, "confidence": geometry.support, "source": "arkit-mesh-classification",
           "trackingState": tracking(frame.camera.trackingState), "cameraTimestampMs": timestamp, "depthTimestampMs": timestamp,
-          "direction": Geometry.direction(x: center.x, y: center.y, z: center.z),
+          "direction": Geometry.direction(x: center.x, y: -center.y, z: center.z, orientation: settings.orientation),
           "distanceMeters": distance, "robustDistanceMeters": distance,
           "nearestPoint": ["x": center.x, "y": center.y, "z": center.z],
           "center": ["x": center.x, "y": center.y, "z": center.z],
           "sizeMeters": ["width": max(0, size.x), "height": max(0, size.y), "depth": max(0, size.z)]
         ]
-        if let xs = projected.map({ $0.0 }).min(), let maxX = projected.map({ $0.0 }).max(),
-          let ys = projected.map({ $0.1 }).min(), let maxY = projected.map({ $0.1 }).max() {
-          object["bounds"] = ["x": max(0, xs), "y": max(0, ys), "width": min(1, maxX) - max(0, xs), "height": min(1, maxY) - max(0, ys)]
-        }
+        guard let xs = projected.map({ $0.0 }).min(), let maxX = projected.map({ $0.0 }).max(),
+          let ys = projected.map({ $0.1 }).min(), let maxY = projected.map({ $0.1 }).max(),
+          maxX > 0, maxY > 0, xs < 1, ys < 1 else { continue }
+        object["bounds"] = ["x": max(0, xs), "y": max(0, ys), "width": min(1, maxX) - max(0, xs), "height": min(1, maxY) - max(0, ys)]
         if let steps = Geometry.steps(distance, settings: settings) { object["steps"] = steps }
         output.append(object)
       }

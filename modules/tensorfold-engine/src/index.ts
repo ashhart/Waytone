@@ -1,6 +1,6 @@
 import { type EventSubscription, requireOptionalNativeModule } from 'expo-modules-core'
-import { createDefaultManifest, defaultModelId } from './manifest'
-import type { EngineEvent, EngineGenerationRequest, EngineStatus, InstallManifest, NativeTensorFoldEngine } from './types'
+import { checkCancellation, createDefaultManifest, defaultModelId } from './manifest'
+import type { EngineEvent, EngineStatus, InstallManifest, NativeTensorFoldEngine } from './types'
 
 const unavailableMessage = 'TensorFold native inference is unavailable on this platform. Install the iOS or Android development build.'
 const unavailable: NativeTensorFoldEngine = {
@@ -33,6 +33,7 @@ async function installModel(modelId: string = defaultModelId): Promise<EngineSta
   installations.set(modelId, controller)
   try {
     const manifest: InstallManifest = await createDefaultManifest(controller.signal)
+    checkCancellation(controller.signal)
     return await Native.installManifest(manifest)
   } finally {
     installations.delete(modelId)

@@ -1,89 +1,156 @@
 import type { ReactNode } from 'react'
-import { Pressable, ScrollView, Text, View, useColorScheme } from 'react-native'
+import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect'
+import {
+  ActivityIndicator, Pressable, ScrollView, StatusBar, StyleSheet, Text, View,
+  useColorScheme, useWindowDimensions,
+} from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
+import { Symbol, type SymbolName } from './Symbol'
 
-export function palette(dark: boolean) {
-  return dark ? {
-    background: '#07111b', card: '#10202d', text: '#f5fafc', muted: '#9bb0bd', accent: '#58dfc5', accentText: '#061a16', border: '#34505f', danger: '#ff9b8f', success: '#79dfb2',
-  } : {
-    background: '#f2f7f8', card: '#ffffff', text: '#10232d', muted: '#526d79', accent: '#007f72', accentText: '#ffffff', border: '#b7cbd1', danger: '#a9362d', success: '#24784e',
-  }
+const light = {
+  background: '#f6f8fd', grouped: '#f1f2f7', card: '#ffffff', text: '#10131c',
+  muted: '#555d70', accent: '#1257de', action: '#105be5', actionText: '#ffffff',
+  subtle: '#e6edfc', disabled: '#616a7b', disabledFill: '#e9edf4', divider: '#d7dce6',
+  caution: '#985000', shadow: 'rgba(37, 63, 114, 0.09)',
+}
+const dark = {
+  background: '#090b12', grouped: '#000000', card: '#1b1d26', text: '#f9faff',
+  muted: '#b3bbce', accent: '#83b5ff', action: '#94baff', actionText: '#031f50',
+  subtle: '#192a47', disabled: '#9ba3b5', disabledFill: '#191d28', divider: '#363945',
+  caution: '#ffc362', shadow: 'rgba(0, 0, 0, 0.28)',
 }
 
-export function SonarMark({ active = false, size = 184 }: { active?: boolean; size?: number }) {
-  const colors = palette(useColorScheme() === 'dark')
-  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-    {[1, 0.76, 0.51].map((ratio, index) => <View key={ratio} style={{
-      position: 'absolute', width: size * ratio, height: size * ratio, borderRadius: size * ratio / 2,
-      borderWidth: index === 0 ? 1 : 1.5,
-      borderColor: active && index > 0 ? colors.accent : colors.border,
-      opacity: active ? 0.34 + index * 0.2 : 0.25 + index * 0.12,
-    }} />)}
-    <View style={{
-      width: size * 0.22, height: size * 0.22, borderRadius: size * 0.11,
-      backgroundColor: active ? colors.accent : colors.muted,
-      shadowColor: colors.accent, shadowOpacity: active ? 0.35 : 0, shadowRadius: 22,
-      shadowOffset: { width: 0, height: 0 }, elevation: active ? 8 : 0,
-    }} />
-  </View>
+export function useColors() {
+  return useColorScheme() === 'dark' ? dark : light
 }
 
-export function Screen({ children, scroll = true }: { children: ReactNode; scroll?: boolean }) {
-  const colors = palette(useColorScheme() === 'dark')
-  const content = <View style={{ width: '100%', maxWidth: 700, alignSelf: 'center', padding: 24, gap: 22, zIndex: 1 }}>{children}</View>
-  return <SafeAreaView style={{ flex: 1, backgroundColor: colors.background, overflow: 'hidden' }}>
-    <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ position: 'absolute', top: -130, right: -135, opacity: 0.25 }}>
-      <SonarMark size={330} />
-    </View>
-    {scroll ? <ScrollView contentContainerStyle={{ flexGrow: 1, paddingBottom: 34 }}>{content}</ScrollView> : content}
-  </SafeAreaView>
+type ScreenProps = {
+  children: ReactNode
+  header?: ReactNode
+  footer?: ReactNode
+  grouped?: boolean
 }
 
-export function Heading({ children, small = false, center = false }: { children: ReactNode; small?: boolean; center?: boolean }) {
-  const colors = palette(useColorScheme() === 'dark')
-  return <Text accessibilityRole="header" style={{ color: colors.text, fontSize: small ? 25 : 40, lineHeight: small ? 32 : 48, fontWeight: '700', letterSpacing: -0.7, textAlign: center ? 'center' : 'left' }}>{children}</Text>
+export function Screen({ children, header, footer, grouped = false }: ScreenProps) {
+  const colors = useColors()
+  const { width, fontScale } = useWindowDimensions()
+  const inset = width < 365 ? 16 : 22
+  const frame = [styles.frame, { paddingHorizontal: inset }]
+  return (
+    // Remount text measurements when Dynamic Type changes while a screen is visible.
+    <SafeAreaView key={fontScale} style={{ flex: 1, backgroundColor: grouped ? colors.grouped : colors.background }}>
+      <StatusBar barStyle={colors === dark ? 'light-content' : 'dark-content'} />
+      {header && <View style={[frame, styles.navigation]}>{header}</View>}
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }}>
+        <View style={[frame, styles.content, { paddingTop: header ? 6 : 20, paddingBottom: footer ? 14 : 36 }]}>
+          {children}
+        </View>
+      </ScrollView>
+      {footer && <View style={[frame, styles.footer]}>{footer}</View>}
+    </SafeAreaView>
+  )
 }
 
-export function Label({ children, center = false }: { children: ReactNode; center?: boolean }) {
-  const colors = palette(useColorScheme() === 'dark')
-  return <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18, fontWeight: '700', letterSpacing: 1.8, textTransform: 'uppercase', textAlign: center ? 'center' : 'left' }}>{children}</Text>
-}
-
-export function Body({ children, muted = false, center = false }: { children: ReactNode; muted?: boolean; center?: boolean }) {
-  const colors = palette(useColorScheme() === 'dark')
-  return <Text style={{ color: muted ? colors.muted : colors.text, fontSize: 17, lineHeight: 27, textAlign: center ? 'center' : 'left' }}>{children}</Text>
-}
-
-export function Button({ label, onPress, secondary = false, danger = false, disabled = false, busy = false, compact = false, hint }: {
-  label: string; onPress(): void; secondary?: boolean; danger?: boolean; disabled?: boolean; busy?: boolean; compact?: boolean; hint?: string
+export function Heading({ children, small = false, center = false }: {
+  children: ReactNode; small?: boolean; center?: boolean
 }) {
-  const colors = palette(useColorScheme() === 'dark')
-  const foreground = danger ? colors.danger : secondary ? colors.text : colors.accentText
-  return <Pressable
-    accessibilityRole="button"
-    accessibilityLabel={label}
-    accessibilityHint={hint}
-    accessibilityState={{ disabled: disabled || busy, busy }}
-    disabled={disabled || busy}
-    onPress={onPress}
-    style={({ pressed }) => ({
-      minHeight: compact ? 44 : 64, borderRadius: compact ? 13 : 19,
-      paddingHorizontal: compact ? 14 : 22, paddingVertical: compact ? 10 : 18,
-      alignItems: 'center', justifyContent: 'center',
-      backgroundColor: secondary || danger ? colors.card : colors.accent,
-      borderWidth: secondary || danger ? 1 : 0,
-      borderColor: danger ? colors.danger : secondary ? colors.border : colors.accent,
-      shadowColor: '#000000', shadowOpacity: secondary || danger ? 0 : 0.16, shadowRadius: 12,
-      shadowOffset: { width: 0, height: 6 }, elevation: secondary || danger ? 0 : 3,
-      opacity: disabled || busy ? 0.48 : pressed ? 0.76 : 1,
-    })}
-  ><Text style={{ color: foreground, fontSize: compact ? 15 : 18, fontWeight: '700', textAlign: 'center' }}>{busy ? `${label}, working` : label}</Text></Pressable>
+  const colors = useColors()
+  const { width } = useWindowDimensions()
+  const size = small ? 21 : width < 365 ? 30 : 35
+  return (
+    <Text accessibilityRole="header" maxFontSizeMultiplier={small ? 2.2 : 1.75} style={{
+      color: colors.text, fontSize: size, lineHeight: size + 6, fontWeight: '700',
+      letterSpacing: small ? -0.35 : -1.1, textAlign: center ? 'center' : 'left', flexShrink: 1,
+    }}>{children}</Text>
+  )
 }
 
-export function StatusCard({ title, children, error = false }: { title: string; children: ReactNode; error?: boolean }) {
-  const colors = palette(useColorScheme() === 'dark')
-  return <View style={{ padding: 22, borderRadius: 22, borderWidth: 1, borderColor: error ? colors.danger : colors.border, backgroundColor: colors.card, gap: 12 }}>
-    <Label>{title}</Label>
-    {children}
-  </View>
+export function Body({ children, muted = false, center = false, small = false }: {
+  children: ReactNode; muted?: boolean; center?: boolean; small?: boolean
+}) {
+  const colors = useColors()
+  return (
+    <Text style={{
+      color: muted ? colors.muted : colors.text, fontSize: small ? 15 : 17, lineHeight: small ? 21 : 24,
+      textAlign: center ? 'center' : 'left', letterSpacing: -0.17, flexShrink: 1,
+    }}>{children}</Text>
+  )
 }
+
+type ButtonProps = {
+  label: string
+  onPress(): void
+  icon?: SymbolName
+  secondary?: boolean
+  disabled?: boolean
+  busy?: boolean
+  compact?: boolean
+  hint?: string
+}
+
+export function Button({ label, onPress, icon, secondary, disabled, busy, compact, hint }: ButtonProps) {
+  const colors = useColors()
+  const { width, fontScale } = useWindowDimensions()
+  const inactive = !!(disabled || busy)
+  const foreground = inactive ? colors.disabled : secondary ? colors.accent : colors.actionText
+  const backgroundColor = inactive ? colors.disabledFill : secondary ? colors.subtle : colors.action
+  const showIcon = icon && width / fontScale >= (compact ? 360 : 210)
+  return (
+    <Pressable
+      accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint}
+      accessibilityState={{ disabled: inactive, busy: !!busy }} disabled={inactive} onPress={onPress}
+      style={({ pressed }) => [
+        styles.button, { backgroundColor, minHeight: compact ? 52 : 60, paddingHorizontal: compact ? 10 : 20 },
+        !secondary && !inactive && { boxShadow: '0 5px 16px rgba(10, 80, 210, 0.15)' },
+        pressed && styles.pressed,
+      ]}>
+      {busy ? <ActivityIndicator color={foreground} /> : showIcon && <Symbol name={icon} size={compact ? 18 : 20} color={foreground} />}
+      <Text maxFontSizeMultiplier={compact ? 1.9 : 2.2}
+        style={{ fontSize: compact ? 16 : 18, color: foreground, fontWeight: '600', textAlign: 'center', flexShrink: 1 }}>
+        {label}
+      </Text>
+    </Pressable>
+  )
+}
+
+const glassAvailable = isGlassEffectAPIAvailable() && isLiquidGlassAvailable()
+
+export function NavigationButton({ label, icon, onPress }: { label: string; icon: SymbolName; onPress(): void }) {
+  const colors = useColors()
+  return (
+    <Pressable accessibilityLabel={label} accessibilityRole="button" onPress={onPress}
+      style={({ pressed }) => [
+        styles.circle, !glassAvailable && { backgroundColor: colors.card, boxShadow: '0 2px 10px ' + colors.shadow },
+        pressed && styles.pressed,
+      ]}>
+      {glassAvailable && <GlassView isInteractive pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: 24 }]} />}
+      <Symbol name={icon} color={colors.text} size={23} />
+    </Pressable>
+  )
+}
+
+export function StatusCard({ title, children }: { title: string; children: ReactNode }) {
+  const colors = useColors()
+  return (
+    <View style={{ padding: 20, borderRadius: 24, borderCurve: 'continuous', backgroundColor: colors.card, gap: 12 }}>
+      <Heading small>{title}</Heading>
+      {children}
+    </View>
+  )
+}
+
+const styles = StyleSheet.create({
+  frame: { width: '100%', maxWidth: 568, alignSelf: 'center' },
+  content: { flexGrow: 1, gap: 20 },
+  navigation: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    gap: 14, paddingTop: 10, paddingBottom: 8,
+  },
+  footer: { paddingTop: 10, paddingBottom: 14, gap: 12 },
+  button: {
+    borderRadius: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: 8, paddingVertical: 12,
+  },
+  circle: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center' },
+  pressed: { opacity: 0.72, transform: [{ scale: 0.98 }] },
+})
