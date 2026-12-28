@@ -1,49 +1,36 @@
-# NearDar
+# Waytone
 
-**An eyes-free, on-device voice, haptic, and 3D spatial audio walking satnav built for blind and visually impaired people.**
+Waytone helps blind and low-vision people use their phone’s camera to read text, look for a seat and ask what’s ahead. It combines on-device speech, vibration and an optional magnifier with highlighted edges.
 
-![A woman with a white cane and an earbud holds up her phone outside a café. Beside her, a NearDar concept screen shows a depth scan of a chair, a speech waveform, and an alignment tap.](docs/images/neardar-hero.jpg)
-
-NearDar turns an iPhone with LiDAR into a live walking companion you can follow by touch and sound and talk to naturally—without looking at the screen. It combines **turn-by-turn outdoor walking directions**, **continuous local LiDAR obstacle and velocity sensing**, **CoreHaptics steering and proximity radar**, **3D binaural headphone beacons**, and **local TensorFold Mobile (`LFM3-VL-2B` on Apple Metal)** vision and conversation, all running on your device.
-
-[Screenshots](#screenshots) · [Features](#features) · [Eyes-free gestures & voice commands](#eyes-free-gestures--voice-commands) · [Architecture](#architecture) · [Build NearDar](#build-neardar)
-
----
+[View the Waytone source](https://github.com/ashhart/Waytone/tree/sonar/on-device-guidance) · [Using Waytone](https://github.com/ashhart/Waytone/tree/sonar/on-device-guidance#using-waytone) · [Build the app](https://github.com/ashhart/Waytone/tree/sonar/on-device-guidance#development)
 
 ## Screenshots
 
-<table>
-  <tr>
-    <td align="center" valign="top" width="25%">
-      <img src="docs/images/satnav-live.png" width="210" alt="NearDar live walking satnav screen in Obsidian Dark mode showing LiDAR, Satnav, and 3D badges, a route banner to High St Pharmacy in 85 metres, a curved 7-sector sonar clearance arc recommending to bear slightly right, Dog 1.9m, Person 3.1m, and Opening ahead right pills, roadworks guidance text, and a bottom Talk dock." />
-      <br />
-      <strong>Live LiDAR Satnav</strong><br />
-      <sub>Curved 7-sector sonar arc, micro-detour steering, and live animal/opening badges</sub>
-    </td>
-    <td align="center" valign="top" width="25%">
-      <img src="docs/images/satnav-oled-hazard.png" width="210" alt="NearDar OLED True-Black high-contrast alert screen showing Crossing Assistant, a red Hold Still warning for a fast mover approaching at 2.8 metres at 11 o'clock in low light, and a high-contrast yellow Talk button." />
-      <br />
-      <strong>OLED True-Black Alert</strong><br />
-      <sub>Fast-mover hold-still alert, Crossing Assistant, and 0-lux Night LiDAR badge</sub>
-    </td>
-    <td align="center" valign="top" width="25%">
-      <img src="docs/images/street-assistants.png" width="210" alt="NearDar Explore and Navigate sheet showing a walking destination input, a two-column Street Assistants grid with Find Door, Crossing, Transit, Vivid View, Torch, and Share Pin, plus Orient me, Trace path back offline, and Saved Places." />
-      <br />
-      <strong>Street Assistants</strong><br />
-      <sub>One-tap Find Door, Crossing, Transit, Vivid View, Torch, Share Pin &amp; offline return</sub>
-    </td>
-    <td align="center" valign="top" width="25%">
-      <img src="docs/images/settings-profiles.png" width="210" alt="NearDar Settings screen showing the 2x2 Mobility Profile icon grid with White Cane selected, plus segmented controls for walking mode, talk gesture, direction style, and distance units." />
-      <br />
-      <strong>Mobility Profiles</strong><br />
-      <sub>Balanced, White Cane, Guide Dog &amp; Low Vision presets plus clock-face &amp; unit controls</sub>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <img src="docs/images/waytone-ios-welcome.png" width="240" alt="Waytone on iPhone introduces hands-free questions and on-device processing, with Guided practice and Start Waytone buttons." />
+  <img src="docs/images/waytone-android-guidance.png" width="240" alt="Waytone is listening on Android. Shortcuts ask what’s ahead, find a seat or read text. A notice says depth is unavailable." />
+  <img src="docs/images/waytone-android-magnifier.png" width="240" alt="The Android magnifier outlines a bookshelf, television and cabinet in yellow, with 1×, 2× and 4× zoom controls." />
+</p>
 
-<sub>Mobile UI previews captured at 390×844 using simulated LiDAR depth and walking-route telemetry.</sub>
+The iPhone simulator shows the welcome screen. The Android emulator shows voice guidance and the magnifier outlining objects in a virtual room. Depth measurements are unavailable in this scene.
+
+### Dark mode and high contrast
+
+<p align="center">
+  <img src="docs/images/waytone-ios-dark-mode.png" width="240" alt="The iPhone welcome screen in dark mode has white text and a light blue Start Waytone button." />
+  <img src="docs/images/waytone-android-practice.png" width="240" alt="Lesson four of six plays a sample obstacle warning with the camera and microphone off." />
+  <img src="docs/images/waytone-android-accessibility.png" width="240" alt="Android settings show high contrast, large controls and spoken camera alignment enabled, with yellow icons on black." />
+</p>
+
+Try an obstacle warning in **Guided practice** with the camera and microphone off. You can turn on **High contrast** and **Large controls** independently of dark mode.
 
 ---
+
+## Navigation build on `main`
+
+The screenshots above show Waytone on the [`sonar/on-device-guidance` branch](https://github.com/ashhart/Waytone/tree/sonar/on-device-guidance). The following sections document the earlier NearDar walking navigation app on `main`.
+
+[Features](#features) · [Gestures and voice commands](#eyes-free-gestures--voice-commands) · [Architecture](#architecture) · [Build NearDar](#build-neardar)
 
 ## Features
 
