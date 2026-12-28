@@ -1,6 +1,26 @@
 # Waytone
 
-A standalone React Native application for eyes-free, on-device spatial assistance. TensorFold is the embedded language-inference engine, not a desktop server or a cloud fallback.
+Waytone helps blind and low-vision people use their phone’s camera to read text, look for a seat and ask what’s ahead. It combines on-device speech, vibration and an optional magnifier with highlighted edges.
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/images/waytone-ios-welcome.png" width="240" alt="Waytone on iPhone introduces hands-free questions and on-device processing, with Guided practice and Start Waytone buttons." />
+  <img src="docs/images/waytone-android-guidance.png" width="240" alt="Waytone is listening on Android. Shortcuts ask what’s ahead, find a seat or read text. A notice says depth is unavailable." />
+  <img src="docs/images/waytone-android-magnifier.png" width="240" alt="The Android magnifier outlines a bookshelf, television and cabinet in yellow, with 1×, 2× and 4× zoom controls." />
+</p>
+
+The iPhone simulator shows the welcome screen. The Android emulator shows voice guidance and the magnifier outlining objects in a virtual room. Depth measurements are unavailable in this scene.
+
+### Dark mode and high contrast
+
+<p align="center">
+  <img src="docs/images/waytone-ios-dark-mode.png" width="240" alt="The iPhone welcome screen in dark mode has white text and a light blue Start Waytone button." />
+  <img src="docs/images/waytone-android-practice.png" width="240" alt="Lesson four of six plays a sample obstacle warning with the camera and microphone off." />
+  <img src="docs/images/waytone-android-accessibility.png" width="240" alt="Android settings show high contrast, large controls and spoken camera alignment enabled, with yellow icons on black." />
+</p>
+
+Try an obstacle warning in **Guided practice** with the camera and microphone off. You can turn on **High contrast** and **Large controls** independently of dark mode.
 
 ## Using Waytone
 
